@@ -116,6 +116,9 @@ public final class Ui {
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[]{android.R.attr.state_pressed}, pressed);
         s.addState(new int[]{}, normal);
+        // Fade the highlight in and out, like the frontend's ripple, instead of switching it on and off.
+        s.setEnterFadeDuration(60);
+        s.setExitFadeDuration(220);
         return s;
     }
 
