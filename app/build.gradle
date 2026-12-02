@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.homeassistant.legacy'
+    compileSdk 34
+    buildToolsVersion '34.0.0'
+
+    defaultConfig {
+        applicationId 'io.homeassistant.legacy'
+        // The whole point of this app: Android 4.3 (API 18) devices.
+        minSdk 18
+        // Kept low on purpose: the app only targets legacy devices and relies on legacy behaviour.
+        //noinspection ExpiredTargetSdkVersion
+        targetSdk 18
+        versionCode 1
+        versionName '1.0.0'
+        resConfigs 'en', 'fr'
+    }
+
+    signingConfigs {
+        // Side-loaded app: the release build is signed with the standard debug key.
+        release {
+            storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+        debug {
+            applicationIdSuffix '.debug'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/**', 'kotlin/**', '*.properties']
+        }
+    }
+}
