@@ -147,7 +147,35 @@ public final class Actions {
                 service = e != null && "on".equals(state) ? "turn_off" : "turn_on";
                 break;
         }
-        app.client.callService(d, service, entityId, null);
+        final String expectedState = expectedState(domain, service);
+        if (expectedState != null) app.hass.states.expect(entityId, expectedState);
+        app.client.callService(d, service, J.obj(), J.obj("entity_id", entityId), (ok, r, err) -> {
+            if (!ok) {
+                if (expectedState != null) app.hass.states.undoExpected(entityId);
+                app.toastError(err);
+            }
+        });
+    }
+
+    /** The state a toggle leads to, shown before the server confirms it; null when not predictable. */
+    static String expectedState(String domain, String service) {
+        switch (domain) {
+            case "light":
+            case "switch":
+            case "fan":
+            case "input_boolean":
+            case "automation":
+            case "siren":
+            case "humidifier":
+            case "remote":
+                return "turn_on".equals(service) ? "on" : "turn_off".equals(service) ? "off" : null;
+            case "cover":
+                return "open_cover".equals(service) ? "opening" : "close_cover".equals(service) ? "closing" : null;
+            case "lock":
+                return "lock".equals(service) ? "locking" : "unlock".equals(service) ? "unlocking" : null;
+            default:
+                return null;
+        }
     }
 
     /** Default tap action of a button/tile for an entity. */

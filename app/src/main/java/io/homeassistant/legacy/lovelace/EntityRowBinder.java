@@ -357,18 +357,21 @@ public final class EntityRowBinder implements EntityRowView.Listener, EntityRowV
             case "remote":
             case "group": {
                 boolean turnOn;
-                if (e.attributes.optBoolean("assumed_state", false) && !"group".equals(e.domain)) {
+                boolean assumed = e.attributes.optBoolean("assumed_state", false) && !"group".equals(e.domain);
+                if (assumed) {
                     turnOn = index == 1;
                 } else {
                     turnOn = !"on".equals(e.state);
-                    // Optimistic: animate now, the state update confirms it.
-                    row.setTrailingSwitch(turnOn, true);
+                    // Optimistic: every view shows the new state now, the state update confirms it.
+                    if ("group".equals(e.domain)) row.setTrailingSwitch(turnOn, true);
+                    else hass.states.expect(e.id, turnOn ? "on" : "off");
                 }
                 String domain = "group".equals(e.domain) ? "homeassistant" : e.domain;
                 client.callService(domain, turnOn ? "turn_on" : "turn_off", J.obj(), J.obj("entity_id", e.id),
                         (ok, r, err) -> {
                             if (!ok) {
                                 app.toastError(err);
+                                hass.states.undoExpected(entityId);
                                 Entity cur = hass.entity(entityId);
                                 if (cur != null) bind(cur);
                             }

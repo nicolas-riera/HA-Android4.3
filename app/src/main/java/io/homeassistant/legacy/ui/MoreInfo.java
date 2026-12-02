@@ -560,7 +560,10 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
             });
             updaters.add(x -> {
                 boolean on = "on".equals(x.state);
-                int pct = on ? (int) Math.max(1, Math.round(x.num("brightness", 0) * 100 / 255.0)) : 0;
+                s.setSliderEnabled(!x.isUnavailable());
+                // Turned on optimistically: the brightness is not known until the server answers.
+                if (on && !x.hasAttr("brightness")) return;
+                int pct =on ? (int) Math.max(1, Math.round(x.num("brightness", 0) * 100 / 255.0)) : 0;
                 if (!s.isDragging()) value[0].setText(on ? pct + " %" : format.state(x));
                 s.setColor(on ? Theme.stateColor(x) : Theme.stateInactive);
                 s.setValue(pct / 100f, true);

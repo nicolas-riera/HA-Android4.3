@@ -42,6 +42,9 @@ public final class EntityStore {
     private boolean flushScheduled;
     private boolean setChanged;
     private boolean loaded;
+    /** Entities showing an expected state (optimistic update): the state the server last sent. */
+    private final Map<String, String> expected = new HashMap<>();
+    private static final long EXPECT_TIMEOUT = 5000;
 
     public Entity get(String entityId) {
         return entityId == null ? null : entities.get(entityId);
@@ -103,6 +106,45 @@ public final class EntityStore {
         setListeners.remove(l);
     }
 
+    // ------------------------------------------------------------------ optimistic updates
+
+    /**
+     * Shows {@code state} right away, like the frontend does when a toggle is clicked: a second click then
+     * starts from it. The next update from the server replaces it; without one, the server's state comes back
+     * after a few seconds.
+     */
+    public void expect(final String entityId, String state) {
+        final Entity e = entities.get(entityId);
+        if (e == null || state.equals(e.state)) return;
+        if (!expected.containsKey(entityId)) expected.put(entityId, e.state);
+        e.state = state;
+        markDirty(entityId);
+        flush();
+        final Object token = new Object();
+        expectTokens.put(entityId, token);
+        handler.postDelayed(() -> {
+            if (expectTokens.get(entityId) == token) undoExpected(entityId);
+        }, EXPECT_TIMEOUT);
+    }
+
+    /** Puts back the server's state (the action failed). */
+    public void undoExpected(String entityId) {
+        expectTokens.remove(entityId);
+        String original = expected.remove(entityId);
+        Entity e = entities.get(entityId);
+        if (original == null || e == null) return;
+        e.state = original;
+        markDirty(entityId);
+        flush();
+    }
+
+    private final Map<String, Object> expectTokens = new HashMap<>();
+
+    /** The server sent this entity: what it says replaces an expected state. */
+    private void confirmed(String entityId) {
+        if (expected.remove(entityId) != null) expectTokens.remove(entityId);
+    }
+
     // ------------------------------------------------------------------ updates
 
     /** Applies one "subscribe_entities" event (main thread). */
@@ -121,6 +163,7 @@ public final class EntityStore {
                     setChanged = true;
                 }
                 e.removed = false;
+                confirmed(id);
                 e.state = s.optString("s", Entity.UNKNOWN);
                 JSONObject a = s.optJSONObject("a");
                 e.attributes = a != null ? a : new JSONObject();
@@ -140,7 +183,10 @@ public final class EntityStore {
                 if (e == null || diff == null) continue;
                 JSONObject plus = diff.optJSONObject("+");
                 if (plus != null) {
-                    if (plus.has("s")) e.state = plus.optString("s");
+                    if (plus.has("s")) {
+                        confirmed(id);
+                        e.state = plus.optString("s");
+                    }
                     JSONObject a = plus.optJSONObject("a");
                     if (a != null) {
                         Iterator<String> ak = a.keys();

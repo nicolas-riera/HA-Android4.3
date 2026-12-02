@@ -198,7 +198,11 @@ public final class TileCard extends Card {
         }
         if (brightness != null) {
             brightness.color = color == Theme.stateInactive ? Theme.stateInactive : color;
-            brightness.setValue("on".equals(e.state) ? (int) Math.round(e.num("brightness", 0) / 255.0 * 100) : 0);
+            boolean on = "on".equals(e.state);
+            // Turned on optimistically: the brightness is not known until the server answers.
+            if (!on || e.hasAttr("brightness")) {
+                brightness.setValue(on ? (int) Math.round(e.num("brightness", 0) / 255.0 * 100) : 0);
+            }
             brightness.setEnabled(!e.isUnavailable());
         }
         if (targetValue != null) {
