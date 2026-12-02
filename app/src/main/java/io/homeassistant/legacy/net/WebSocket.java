@@ -155,10 +155,20 @@ public final class WebSocket {
         return sb.length() == 0 ? null : sb.toString();
     }
 
+    /**
+     * Largest message decoded. Decoding means a byte buffer, a String twice its size and the JSON tree: a
+     * bigger message (a whole day of logbook...) would exhaust the 48 MB heap of these devices and kill the
+     * connection. It is skipped instead, and answered with an error result so its request does not hang.
+     */
+    private static final int MAX_MESSAGE = 3 * 1024 * 1024;
+    private static final java.util.regex.Pattern ID = java.util.regex.Pattern.compile("\"id\"\\s*:\\s*(\\d+)");
+
     private void readLoop(InputStream in) throws IOException {
         byte[] message = new byte[64 * 1024];
         int messageLength = 0;
         int messageOp = -1;
+        boolean discarding = false;
+        String discardedHead = null;
         byte[] header = new byte[8];
         while (!closed) {
             readFully(in, header, 0, 2);
@@ -199,6 +209,36 @@ public final class WebSocket {
             if (op != OP_CONT) {
                 messageOp = op;
                 messageLength = 0;
+                discarding = false;
+            }
+            if (!discarding && messageLength + n > MAX_MESSAGE) {
+                // Keep the start of the message (where the id is), drop the rest.
+                discarding = true;
+                if (messageLength >= 64) {
+                    discardedHead = new String(message, 0, Math.min(messageLength, 256), "UTF-8");
+                } else {
+                    byte[] head = new byte[Math.min(n, 256)];
+                    readFully(in, head, 0, head.length);
+                    if (mask != null) for (int i = 0; i < head.length; i++) head[i] ^= mask[i & 3];
+                    discardedHead = new String(head, "UTF-8");
+                    n -= head.length;
+                }
+                messageLength = 0;
+                if (message.length > 256 * 1024) message = new byte[64 * 1024];
+            }
+            if (discarding) {
+                skipFully(in, n);
+                if (fin) {
+                    Log.w(TAG, "message over " + MAX_MESSAGE + " bytes skipped");
+                    java.util.regex.Matcher m = ID.matcher(discardedHead == null ? "" : discardedHead);
+                    if (messageOp == OP_TEXT && m.find()) {
+                        listener.onText(this, "{\"id\":" + m.group(1) + ",\"type\":\"result\",\"success\":false,"
+                                + "\"error\":{\"code\":\"too_large\",\"message\":\"Response too large\"}}");
+                    }
+                    discarding = false;
+                    discardedHead = null;
+                }
+                continue;
             }
             if (messageLength + n > message.length) {
                 int size = message.length;
@@ -220,6 +260,15 @@ public final class WebSocket {
                 if (message.length > 256 * 1024) message = new byte[64 * 1024];
                 messageLength = 0;
             }
+        }
+    }
+
+    private static void skipFully(InputStream in, int len) throws IOException {
+        byte[] scratch = new byte[8192];
+        while (len > 0) {
+            int n = in.read(scratch, 0, Math.min(len, scratch.length));
+            if (n < 0) throw new EOFException();
+            len -= n;
         }
     }
 
