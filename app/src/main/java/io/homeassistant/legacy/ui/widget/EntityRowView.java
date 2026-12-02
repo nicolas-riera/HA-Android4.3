@@ -232,7 +232,7 @@ public final class EntityRowView extends View {
 
     private void computeLayout() {
         layoutDirty = false;
-        float w = getWidth();
+        float w = contentWidth();
         float right = w;
         switch (trailing) {
             case TRAIL_TEXT:
@@ -265,11 +265,27 @@ public final class EntityRowView extends View {
         secondaryDraw = secondary == null ? null : Draw.ellipsize(secondary, secondaryPaint, nameWidth);
     }
 
+    /** Width inside the horizontal padding: rows inside cards are inset from the card's edges. */
+    private float contentWidth() {
+        return getWidth() - getPaddingLeft() - getPaddingRight();
+    }
+
     @Override
     protected void onDraw(Canvas c) {
+        if (getPaddingLeft() != 0) {
+            c.save();
+            c.translate(getPaddingLeft(), 0);
+            drawContent(c);
+            c.restore();
+        } else {
+            drawContent(c);
+        }
+    }
+
+    private void drawContent(Canvas c) {
         if (layoutDirty) computeLayout();
         float h = getHeight();
-        float w = getWidth();
+        float w = contentWidth();
         float cy = h / 2f;
 
         if (touchRegion == 0 && isPressed()) {
@@ -380,7 +396,7 @@ public final class EntityRowView extends View {
     // ------------------------------------------------------------------ touch
 
     private int regionAt(float x) {
-        float w = getWidth();
+        float w = contentWidth();
         if (trailing == TRAIL_NONE || trailing == TRAIL_TEXT || x < w - trailingWidth) return 0;
         if (trailing == TRAIL_ICONS && trailingIcons != null) {
             int i = (int) ((x - (w - trailingWidth)) / Theme.dpf(40));
@@ -401,7 +417,7 @@ public final class EntityRowView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
-        float x = ev.getX(), y = ev.getY();
+        float x = ev.getX() - getPaddingLeft(), y = ev.getY();
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = x;
@@ -471,7 +487,7 @@ public final class EntityRowView extends View {
     }
 
     private void updateSlider(float x) {
-        float w = getWidth();
+        float w = contentWidth();
         float l = w - trailingWidth + Theme.dpf(8), r = w - sliderLabelWidth() - Theme.dpf(8);
         float frac = Math.max(0, Math.min(1, (x - l) / (r - l)));
         double v = sliderMin + frac * (sliderMax - sliderMin);
