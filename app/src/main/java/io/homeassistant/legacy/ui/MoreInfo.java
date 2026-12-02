@@ -286,7 +286,7 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
             content.addView(sectionHeader(app.hass.localize.t("ui.dialogs.more_info_control.logbook"), "/logbook"));
             final LinearLayout list = Ui.vertical(context);
             content.addView(list, Ui.lp(Ui.MATCH, Ui.WRAP));
-            Logbook.load(java.util.Collections.singletonList(entityId), start, now, entries -> {
+            Logbook.load(java.util.Collections.singletonList(entityId), start, now, (entries, error) -> {
                 if (logbookCancelled) return;
                 if (entries == null || entries.isEmpty()) {
                     TextView t = Ui.text(context, app.hass.localize.t(entries == null

@@ -28,8 +28,8 @@ public final class Logbook {
     }
 
     public interface Callback {
-        /** Newest first; {@code entries} null on error. */
-        void onEntries(List<Entry> entries);
+        /** Newest first; {@code entries} null on error, with the error code ("too_large"...). */
+        void onEntries(List<Entry> entries, String error);
     }
 
     /** Loads the entries between two times, for some entities or (null) everything. */
@@ -39,7 +39,7 @@ public final class Logbook {
         if (entityIds != null) c.putSafe("entity_ids", new JSONArray(entityIds));
         App.get().client.send(c, (ok, r, e) -> {
             if (!ok || !(r instanceof JSONArray)) {
-                cb.onEntries(null);
+                cb.onEntries(null, e == null ? "error" : J.str(e, "code", "error"));
                 return;
             }
             JSONArray arr = (JSONArray) r;
@@ -66,7 +66,7 @@ public final class Logbook {
                 out.add(x);
             }
             Collections.reverse(out);
-            cb.onEntries(out);
+            cb.onEntries(out, null);
         });
     }
 
