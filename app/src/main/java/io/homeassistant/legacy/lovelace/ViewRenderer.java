@@ -37,7 +37,17 @@ public final class ViewRenderer {
         root.setPadding(pad, pad, pad, pad + Theme.dp(8));
         int savedWidth = ctx.widthDp;
         ctx.widthDp = savedWidth - 2 * Theme.SCREEN_PADDING;
+        // Sections views: one column per 320 dp, like the frontend's column min width.
+        int maxColumns = Math.max(1, view.optInt("max_columns", 4));
+        ctx.viewColumns = "sections".equals(type)
+                ? Math.max(1, Math.min(maxColumns, (ctx.widthDp + 8) / (320 + 8))) : 1;
 
+        JSONObject header = view.optJSONObject("header");
+        JSONObject headerCard = header == null ? null : header.optJSONObject("card");
+        if (headerCard != null && "sections".equals(type)) {
+            Card h = add(CardFactory.create(ctx, headerCard));
+            root.addView(h.view(), Ui.lpMargins(Ui.MATCH, Ui.WRAP, 0, Theme.dp(4), 0, Theme.dp(10)));
+        }
         JSONArray badges = view.optJSONArray("badges");
         if (badges != null && badges.length() > 0 && !"panel".equals(type)) {
             Card b = add(new BadgesCard(ctx, J.obj("badges", badges)));
@@ -162,12 +172,38 @@ public final class ViewRenderer {
         for (int i = 0; i < sections.length(); i++) {
             JSONObject s = sections.optJSONObject(i);
             if (s == null) continue;
-            Card section = CardFactory.wrapVisibility(ctx, s, new Section(ctx, s));
-            add(section);
-            LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, Ui.WRAP);
-            if (root.getChildCount() > 0) lp.topMargin = Theme.dp(14);
-            root.addView(section.view(), lp);
+            addSection(root, s);
         }
+        // The sidebar (wide screens only, through its visibility conditions).
+        JSONObject sidebar = view.optJSONObject("sidebar");
+        if (sidebar != null && Conditions.check(sidebar.optJSONArray("visibility"), ctx)) {
+            JSONArray side = sidebar.optJSONArray("sections");
+            for (int i = 0; side != null && i < side.length(); i++) {
+                JSONObject s = side.optJSONObject(i);
+                if (s != null) addSection(root, s);
+            }
+        }
+    }
+
+    private void addSection(LinearLayout root, JSONObject s) {
+        if (s.optBoolean("disabled", false)) return;
+        JSONArray visibility = s.optJSONArray("visibility");
+        // Screen size conditions do not change on this device: skip hidden sections entirely.
+        if (visibility != null && onlyLayoutConditions(visibility) && !Conditions.check(visibility, ctx)) return;
+        Card section = CardFactory.wrapVisibility(ctx, s, new Section(ctx, s));
+        add(section);
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        if (root.getChildCount() > 0) lp.topMargin = Theme.dp(12);
+        root.addView(section.view(), lp);
+    }
+
+    private static boolean onlyLayoutConditions(JSONArray conditions) {
+        for (int i = 0; i < conditions.length(); i++) {
+            JSONObject c = conditions.optJSONObject(i);
+            String type = c == null ? null : J.str(c, "condition");
+            if (!"view_columns".equals(type) && !"screen".equals(type)) return false;
+        }
+        return true;
     }
 
     /** A section of a sections view: a 12 column grid of cards. */
@@ -185,6 +221,10 @@ public final class ViewRenderer {
             for (int i = 0; i < list.length(); i++) {
                 JSONObject cfg = list.optJSONObject(i);
                 if (cfg == null) continue;
+                JSONArray visibility = cfg.optJSONArray("visibility");
+                if (visibility != null && onlyLayoutConditions(visibility) && !Conditions.check(visibility, ctx)) {
+                    continue;
+                }
                 Card c = child(cfg);
                 int span = span(cfg, c);
                 ctx.widthDp = saved * span / 12;

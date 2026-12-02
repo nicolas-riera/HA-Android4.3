@@ -164,7 +164,7 @@
     <string name="settings_keep_screen_on_summary">While a dashboard is displayed</string>
     <string name="settings_companion">Companion features</string>
     <string name="settings_persistent">Persistent connection</string>
-    <string name="settings_persistent_summary">Stay connected in the background to receive notifications and update widgets and sensors</string>
+    <string name="settings_persistent_summary">Stay connected in the background: instant notifications and live widgets (uses more battery and memory)</string>
     <string name="settings_sensors">Sensors</string>
     <string name="settings_sensors_summary">Sent to Home Assistant by this device</string>
     <string name="settings_update_sensors">Update sensors now</string>
@@ -191,4 +191,27 @@
     <string name="widget_action_toggle">Toggle</string>
     <string name="widget_action_refresh">Refresh state</string>
     <string name="widget_action_open">Open the app</string>
+    <string name="panel_unavailable_title">Not available on this device</string>
+    <string name="panel_unavailable_content">This panel needs the Home Assistant web interface, which cannot run on this device.</string>
+    <string name="settings_background">Background updates</string>
+    <string name="settings_background_enabled">Update widgets and sensors</string>
+    <string name="settings_background_enabled_summary">Every %1$d minutes, without staying connected</string>
+    <string name="settings_only_charging">Only while charging</string>
+    <string name="settings_only_charging_summary">Currently: %1$s</string>
+    <string name="battery_charging">charging</string>
+    <string name="battery_discharging">on battery</string>
+    <string name="settings_interval">Interval</string>
+    <string name="interval_minutes">%1$d minutes</string>
+    <string name="settings_reconnect_wifi">Reconnect the Wi-Fi</string>
+    <string name="settings_reconnect_wifi_summary">When the network dropped before an update</string>
+    <string name="settings_last_update">Last update</string>
+    <string name="last_update_never">Never</string>
+    <string name="last_update_ok">%1$s · done</string>
+    <string name="last_update_network">%1$s · no network</string>
+    <string name="last_update_server">%1$s · server unreachable</string>
+    <string name="settings_update_now">Update now</string>
+    <string name="update_started">Update started</string>
+    <string name="settings_widgets">Widgets on the home screen: %1$d</string>
+    <string name="settings_widgets_summary">Add them from the launcher\'s widget list</string>
+    <string name="settings_profile">Profile</string>
 </resources>

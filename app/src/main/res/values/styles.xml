@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="@android:style/Theme.Holo.Light.NoActionBar">
+    <style name="AppTheme" parent="@android:style/Theme.Holo.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorBackground">@color/background</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
@@ -8,7 +8,7 @@
         <item name="android:windowContentOverlay">@null</item>
     </style>
 
-    <style name="AppTheme.Dialog" parent="@android:style/Theme.Holo.Light.Dialog.NoActionBar">
+    <style name="AppTheme.Dialog" parent="@android:style/Theme.Holo.Dialog.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">false</item>
         <item name="android:windowIsTranslucent">true</item>
@@ -16,7 +16,7 @@
         <item name="android:windowContentOverlay">@null</item>
     </style>
 
-    <style name="FullDialog" parent="@android:style/Theme.Holo.Light.NoActionBar">
+    <style name="FullDialog" parent="@android:style/Theme.Holo.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">false</item>
         <item name="android:backgroundDimEnabled">true</item>

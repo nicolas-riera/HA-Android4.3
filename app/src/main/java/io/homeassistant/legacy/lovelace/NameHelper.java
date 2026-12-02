@@ -66,6 +66,7 @@ final class NameHelper {
         Registry.EntityEntry en = reg.entity(e.id);
         String full = e.friendlyName();
         Registry.Device d = reg.deviceOf(e.id);
+        if (en != null && en.hasEntityName && en.name != null && !en.name.isEmpty()) return en.name;
         if (en != null && en.hasEntityName && d != null) {
             String dn = d.displayName();
             if (dn != null && full.startsWith(dn + " ") && full.length() > dn.length() + 1) {

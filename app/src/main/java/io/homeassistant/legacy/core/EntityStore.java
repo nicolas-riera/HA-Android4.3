@@ -33,7 +33,7 @@ public final class EntityStore {
         void onEntitySetChanged();
     }
 
-    private final Map<String, Entity> entities = new HashMap<>(512);
+    private final Map<String, Entity> entities = new java.util.LinkedHashMap<>(512);
     private final Map<String, List<Listener>> listeners = new HashMap<>();
     private final List<Listener> globalListeners = new ArrayList<>();
     private final List<SetListener> setListeners = new ArrayList<>();

@@ -58,8 +58,9 @@ public final class Theme {
 
     public static void apply(boolean darkMode) {
         dark = darkMode;
-        primary = 0xFF03A9F4;
-        primaryDark = 0xFF0288D1;
+        // Home Assistant 2026 brand colors.
+        primary = 0xFF009AC7;
+        primaryDark = 0xFF007FA6;
         accent = 0xFFFF9800;
         error = 0xFFDB4437;
         warning = 0xFFFFA600;
@@ -72,15 +73,15 @@ public final class Theme {
             card = 0xFFFFFFFF;
             cardBorder = 0xFFE0E0E0;
             divider = 0x1F000000;
-            headerBg = primary;
-            headerText = 0xFFFFFFFF;
+            headerBg = 0xFFFFFFFF;
+            headerText = 0xFF212121;
             textPrimary = 0xFF212121;
             textSecondary = 0xFF727272;
             textDisabled = 0xFFBDBDBD;
             sidebarBg = 0xFFFFFFFF;
             sidebarText = 0xFF212121;
             sidebarIcon = 0xFF727272;
-            sidebarSelectedBg = 0x1F03A9F4;
+            sidebarSelectedBg = 0x1F009AC7;
             stateIcon = 0xFF44739E;
             stateInactive = 0xFF727272;
             switchTrackOff = 0xFF9E9E9E;
@@ -89,21 +90,22 @@ public final class Theme {
             rippleColor = 0x1F000000;
             inputBg = 0xFFF5F5F5;
         } else {
+            // Measured on the frontend 2026.11 dark theme.
             background = 0xFF111111;
             card = 0xFF1C1C1C;
-            cardBorder = 0x1FFFFFFF;
-            divider = 0x1FE1E1E1;
-            headerBg = 0xFF101E24;
+            cardBorder = 0xFF343434;
+            divider = 0xFF343434;
+            headerBg = 0xFF1C1C1C;
             headerText = 0xFFE1E1E1;
             textPrimary = 0xFFE1E1E1;
             textSecondary = 0xFF9B9B9B;
             textDisabled = 0xFF6F6F6F;
             sidebarBg = 0xFF1C1C1C;
             sidebarText = 0xFFE1E1E1;
-            sidebarIcon = 0xFF9B9B9B;
-            sidebarSelectedBg = 0x3303A9F4;
-            stateIcon = 0xFF8AB4D8;
-            stateInactive = 0xFF9B9B9B;
+            sidebarIcon = 0xFF929292;
+            sidebarSelectedBg = 0x1F009AC7;
+            stateIcon = 0xFF44739E;
+            stateInactive = 0xFF9E9E9E;
             switchTrackOff = 0xFF5C5C5C;
             switchThumbOff = 0xFFBBBBBB;
             dialogBg = 0xFF1C1C1C;
@@ -284,10 +286,14 @@ public final class Theme {
     private static int lightColor(Entity e) {
         org.json.JSONArray rgb = e.list("rgb_color");
         if (rgb != null && rgb.length() == 3) {
-            int r = rgb.optInt(0), g = rgb.optInt(1), b = rgb.optInt(2);
-            // Very light colors (white-ish) would be invisible on a white card: fall back to amber.
-            if (r > 235 && g > 235 && b > 235) return AMBER;
-            return Color.rgb(r, g, b);
+            // Same contrast fix as the tile card: pale colors are saturated, white becomes light grey.
+            float[] hsv = new float[3];
+            Color.RGBToHSV(rgb.optInt(0), rgb.optInt(1), rgb.optInt(2), hsv);
+            if (hsv[1] < 0.4f) {
+                if (hsv[1] < 0.1f) hsv[2] = 225 / 255f;
+                else hsv[1] = 0.4f;
+            }
+            return Color.HSVToColor(hsv);
         }
         return AMBER;
     }

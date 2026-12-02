@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Reconnects the Wi-Fi before a background update when it dropped. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -74,6 +76,18 @@
         </receiver>
 
         <receiver android:name=".companion.NotificationActionReceiver" android:exported="false" />
+
+        <receiver android:name=".companion.BackgroundUpdate$Receiver" android:exported="true">
+            <intent-filter>
+                <action android:name="io.homeassistant.legacy.BACKGROUND_UPDATE" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <service android:name=".companion.BackgroundUpdate$Worker" android:exported="false" />
 
         <receiver
             android:name=".widget.EntityWidgetProvider"

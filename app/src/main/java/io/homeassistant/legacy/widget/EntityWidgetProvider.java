@@ -76,6 +76,41 @@ public final class EntityWidgetProvider extends AppWidgetProvider {
         live = null;
     }
 
+    /**
+     * Fetches the state of every widget's entity through the REST API and redraws them. Blocking: called by
+     * the background update, off the main thread.
+     */
+    public static void refreshAllBlocking(Context c, String base) {
+        int[] widgetIds = ids(c);
+        if (widgetIds.length == 0) return;
+        String token;
+        try {
+            token = Auth.accessToken(base);
+        } catch (Exception e) {
+            Log.w(TAG, "no token", e);
+            return;
+        }
+        for (int id : widgetIds) {
+            JSONObject cfg = config(c, id);
+            if (cfg == null) continue;
+            String entityId = J.str(cfg, "entity");
+            Entity e = new Entity(entityId);
+            e.state = Entity.UNAVAILABLE;
+            try {
+                Http.Response r = Http.get(base + "/api/states/" + entityId, token);
+                if (r.ok()) {
+                    JSONObject o = new JSONObject(r.text());
+                    e.state = J.str(o, "state", Entity.UNKNOWN);
+                    JSONObject a = o.optJSONObject("attributes");
+                    if (a != null) e.attributes = a;
+                }
+            } catch (Exception ex) {
+                Log.w(TAG, "fetch failed: " + entityId, ex);
+            }
+            render(c, id, cfg, e);
+        }
+    }
+
     public static void refreshAll(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         new EntityWidgetProvider().onUpdate(c, m, ids(c));

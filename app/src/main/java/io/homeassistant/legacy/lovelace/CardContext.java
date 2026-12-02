@@ -16,6 +16,8 @@ public final class CardContext {
     public final Host host;
     /** Width available to the card, in dp (used to pick layouts on narrow screens). */
     public int widthDp;
+    /** Number of columns of the current view (the "view_columns" visibility condition). */
+    public int viewColumns = 1;
 
     public CardContext(Context context, Host host, int widthDp) {
         this.context = context;

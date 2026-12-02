@@ -97,7 +97,7 @@ public final class Prefs {
     // --- UI ---
 
     public String theme() {
-        return sp.getString("theme", THEME_AUTO);
+        return sp.getString("theme", THEME_DARK);
     }
 
     public void setTheme(String theme) {
@@ -122,9 +122,43 @@ public final class Prefs {
 
     // --- Companion features ---
 
-    /** Keep a background connection to receive notifications and update widgets. */
+    /** Keep a background connection to receive notifications and update widgets live. */
     public boolean persistentConnection() {
-        return sp.getBoolean("persistent_connection", true);
+        return sp.getBoolean("persistent_connection", false);
+    }
+
+    /** Periodic widget and sensor updates (see BackgroundUpdate). */
+    public boolean backgroundUpdates() {
+        return sp.getBoolean("background_updates", true);
+    }
+
+    public boolean updateOnlyWhenCharging() {
+        return sp.getBoolean("update_only_charging", true);
+    }
+
+    public int updateIntervalMinutes() {
+        return sp.getInt("update_interval", 15);
+    }
+
+    public void setUpdateIntervalMinutes(int minutes) {
+        sp.edit().putInt("update_interval", minutes).apply();
+    }
+
+    public boolean reconnectWifi() {
+        return sp.getBoolean("reconnect_wifi", true);
+    }
+
+    public long lastUpdateTime() {
+        return sp.getLong("last_update_time", 0);
+    }
+
+    /** Why the last background update failed ("network", "server"), or null if it worked. */
+    public String lastUpdateError() {
+        return sp.getString("last_update_error", null);
+    }
+
+    public void setLastUpdate(long time, String error) {
+        sp.edit().putLong("last_update_time", time).putString("last_update_error", error).apply();
     }
 
     public boolean sensorEnabled(String id, boolean def) {

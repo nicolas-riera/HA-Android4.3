@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
@@ -23,7 +24,10 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.Collator;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 
 import io.homeassistant.legacy.App;
@@ -32,25 +36,27 @@ import io.homeassistant.legacy.companion.HaService;
 import io.homeassistant.legacy.core.EntityStore;
 import io.homeassistant.legacy.core.HaClient;
 import io.homeassistant.legacy.core.Hass;
+import io.homeassistant.legacy.core.Localize;
 import io.homeassistant.legacy.lovelace.CardContext;
 import io.homeassistant.legacy.lovelace.Dashboard;
 import io.homeassistant.legacy.lovelace.Generator;
+import io.homeassistant.legacy.lovelace.HomeStrategy;
 import io.homeassistant.legacy.lovelace.Ticker;
 import io.homeassistant.legacy.lovelace.ViewRenderer;
 import io.homeassistant.legacy.util.J;
 
 /**
- * The main screen: toolbar, view tabs, the current Lovelace view, and the sidebar drawer with dashboards,
- * notifications and settings.
+ * The main screen, like the frontend's shell: toolbar, view tabs, the current panel (the home overview,
+ * a Lovelace dashboard or a summary panel) and the sidebar drawer.
  */
 public final class MainActivity extends Activity implements CardContext.Host, Hass.Listener,
         HaClient.StateListener, EntityStore.SetListener {
     public static final String EXTRA_PATH = "path";
+    private static final String TAG = "Main";
 
     private App app;
     private Hass hass;
     private FrameLayout root;
-    private LinearLayout toolbar;
     private TextView titleView, menuButton, notificationDot;
     private HorizontalScrollView tabsScroll;
     private LinearLayout tabs;
@@ -58,20 +64,21 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     private ScrollView scroll;
     private View scrim;
     private LinearLayout drawer;
-    private LinearLayout drawerItems;
+    private LinearLayout drawerItems, drawerFixed;
     private boolean drawerOpen;
 
-    /** Current dashboard (null = default) and its config. */
-    private String dashboardPath;
+    /** Current panel url path ("home", "lovelace", a dashboard, "light"...). */
+    private String panel;
     private JSONObject config;
     private int viewIndex = -1;
-    /** Parent view index when showing a subview. */
-    private final List<Integer> viewStack = new ArrayList<>();
+    /** Paths to go back to ("/home/overview"...), for subviews and "historyBack" links. */
+    private final List<String> backStack = new ArrayList<>();
     private ViewRenderer renderer;
     private CardContext cardContext;
     private HaClient.Subscription lovelaceUpdates;
-    private String pendingPath;
+    private String pendingView;
     private boolean started;
+    private Dialog moreInfo;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -84,21 +91,27 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
             return;
         }
         buildUi();
-        dashboardPath = app.prefs.lastDashboard();
-        pendingPath = getIntent().getStringExtra(EXTRA_PATH);
+        final String startPath = getIntent().getStringExtra(EXTRA_PATH);
         hass.addListener(this);
         hass.states.addSetListener(this);
         app.client.addStateListener(this);
         hass.start();
         hass.loadCache(() -> {
             rebuildDrawer();
-            loadDashboard(dashboardPath);
+            String last = app.prefs.lastDashboard();
+            if (last == null || "lovelace".equals(last) && hass.panels.has(HomeStrategy.HOME_PANEL)) {
+                last = defaultPanel();
+            }
+            openPanel(last, app.prefs.lastView());
+            if (startPath != null) navigate(startPath);
         });
         lovelaceUpdates = app.client.subscribe(HaClient.newCommand("subscribe_events")
                 .putSafe("event_type", "lovelace_updated"), ev -> {
             JSONObject data = ev.optJSONObject("data");
             String path = data == null ? null : J.str(data, "url_path");
-            if (TextUtils.equals(path, dashboardPath)) Dashboard.fetch(dashboardPath, config, this::onConfig);
+            if (isLovelacePanel(panel) && TextUtils.equals(path, dashboardUrl(panel))) {
+                Dashboard.fetch(dashboardUrl(panel), config, this::onConfig);
+            }
         });
     }
 
@@ -121,6 +134,11 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         updateBanner(app.client.state());
         if (app.prefs.keepScreenOn()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (app.client.isConnected()) {
+            // Suggestions and today's energy change over time.
+            hass.loadCommonControls();
+            hass.loadEnergyToday();
+        }
     }
 
     @Override
@@ -137,6 +155,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
 
     @Override
     protected void onDestroy() {
+        if (moreInfo != null && moreInfo.isShowing()) moreInfo.dismiss();
         if (hass != null) {
             hass.removeListener(this);
             hass.states.removeSetListener(this);
@@ -150,7 +169,6 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        // Width changed: lay the view out again.
         if (config != null) showView(viewIndex, false);
     }
 
@@ -166,30 +184,30 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         LinearLayout main = Ui.vertical(this);
         root.addView(main, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
-        toolbar = Ui.horizontal(this);
+        LinearLayout toolbar = Ui.horizontal(this);
         toolbar.setBackgroundColor(Theme.headerBg);
         FrameLayout menuWrap = new FrameLayout(this);
         menuButton = Ui.iconButton(this, "mdi:menu", Theme.headerText);
         menuButton.setOnClickListener(v -> {
-            if (!viewStack.isEmpty()) goBackFromSubview();
+            if (!backStack.isEmpty()) goBack();
             else openDrawer(true);
         });
         menuWrap.addView(menuButton, new FrameLayout.LayoutParams(Theme.dp(48), Theme.dp(48)));
         notificationDot = new TextView(this);
         notificationDot.setBackgroundDrawable(Ui.round(Theme.accent, 5));
         notificationDot.setVisibility(View.GONE);
-        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Theme.dp(10), Theme.dp(10), Gravity.TOP | Gravity.RIGHT);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Theme.dp(10), Theme.dp(10),
+                Gravity.TOP | Gravity.RIGHT);
         dlp.topMargin = Theme.dp(10);
         dlp.rightMargin = Theme.dp(10);
         menuWrap.addView(notificationDot, dlp);
         toolbar.addView(menuWrap, Ui.lp(Theme.dp(48), Theme.dp(48)));
-        titleView = Ui.singleLine(Ui.title(this, getString(R.string.app_name), 18));
-        titleView.setTextColor(Theme.headerText);
-        titleView.setPadding(Theme.dp(4), 0, 0, 0);
+        titleView = Ui.singleLine(Ui.text(this, getString(R.string.app_name), 19, Theme.headerText));
+        titleView.setPadding(Theme.dp(6), 0, 0, 0);
         toolbar.addView(titleView, Ui.lp(0, Ui.WRAP, 1));
         TextView search = Ui.iconButton(this, "mdi:magnify", Theme.headerText);
-        search.setOnClickListener(v -> EntityPicker.show(this, getString(R.string.search_entities), null,
-                this::openMoreInfo, null));
+        search.setOnClickListener(v -> EntityPicker.show(this, hass.localize.t("ui.panel.lovelace.menu.search_entities"),
+                null, this::openMoreInfo, null));
         toolbar.addView(search, Ui.lp(Theme.dp(44), Theme.dp(48)));
         TextView assist = Ui.iconButton(this, "mdi:comment-processing-outline", Theme.headerText);
         assist.setOnClickListener(v -> openAssist());
@@ -204,6 +222,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         tabsScroll.addView(tabs, new FrameLayout.LayoutParams(Ui.WRAP, Ui.MATCH));
         tabsScroll.setVisibility(View.GONE);
         main.addView(tabsScroll, Ui.lp(Ui.MATCH, Theme.dp(Theme.TABS_HEIGHT)));
+        main.addView(Ui.divider(this));
 
         banner = Ui.text(this, "", 12, 0xFFFFFFFF);
         banner.setGravity(Gravity.CENTER);
@@ -218,7 +237,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         main.addView(scroll, Ui.lp(Ui.MATCH, 0, 1));
 
         scrim = new View(this);
-        scrim.setBackgroundColor(0x80000000);
+        scrim.setBackgroundColor(0x99000000);
         scrim.setVisibility(View.GONE);
         scrim.setOnClickListener(v -> closeDrawer(true));
         root.addView(scrim, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -236,33 +255,35 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
 
     private void buildDrawerFrame() {
         LinearLayout head = Ui.horizontal(this);
-        head.setPadding(Theme.dp(12), 0, Theme.dp(12), 0);
+        head.setPadding(Theme.dp(4), 0, Theme.dp(12), 0);
         TextView close = Ui.iconButton(this, "mdi:menu-open", Theme.sidebarIcon);
         close.setOnClickListener(v -> closeDrawer(true));
-        head.addView(close, Ui.lp(Theme.dp(40), Theme.dp(48)));
-        TextView t = Ui.title(this, getString(R.string.app_name), 18);
-        t.setTextColor(Theme.sidebarText);
-        t.setPadding(Theme.dp(8), 0, 0, 0);
+        head.addView(close, Ui.lp(Theme.dp(48), Theme.dp(48)));
+        TextView t = Ui.text(this, getString(R.string.app_name), 19, Theme.sidebarText);
+        t.setPadding(Theme.dp(6), 0, 0, 0);
         head.addView(t, Ui.lp(0, Ui.WRAP, 1));
         drawer.addView(head, Ui.lp(Ui.MATCH, Theme.dp(Theme.TOOLBAR_HEIGHT)));
         drawer.addView(Ui.divider(this));
         ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
         drawerItems = Ui.vertical(this);
         drawerItems.setPadding(0, Theme.dp(4), 0, Theme.dp(4));
         sv.addView(drawerItems);
         drawer.addView(sv, Ui.lp(Ui.MATCH, 0, 1));
+        drawerFixed = Ui.vertical(this);
+        drawerFixed.setPadding(0, Theme.dp(4), 0, Theme.dp(4));
+        drawer.addView(drawerFixed, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
-    private View drawerItem(String icon, String label, boolean selected, String badge, View.OnClickListener l) {
+    private View drawerItem(View icon, String label, boolean selected, String badge, View.OnClickListener l) {
         LinearLayout row = Ui.horizontal(this);
         row.setPadding(Theme.dp(12), 0, Theme.dp(12), 0);
-        row.setBackgroundDrawable(Ui.pressable(selected ? Ui.round(Theme.sidebarSelectedBg, 4)
-                : new android.graphics.drawable.ColorDrawable(0), Ui.round(Theme.rippleColor, 4)));
-        row.addView(Ui.icon(this, icon, 22, selected ? Theme.primary : Theme.sidebarIcon),
-                Ui.lp(Theme.dp(40), Theme.dp(44)));
+        row.setBackgroundDrawable(Ui.pressable(selected ? Ui.round(Theme.sidebarSelectedBg, 8)
+                : new android.graphics.drawable.ColorDrawable(0), Ui.round(Theme.rippleColor, 8)));
+        row.addView(icon, Ui.lp(Theme.dp(32), Theme.dp(40)));
         TextView t = Ui.singleLine(Ui.text(this, label, 14, selected ? Theme.primary : Theme.sidebarText));
         t.setTypeface(Ui.MEDIUM);
-        t.setPadding(Theme.dp(8), 0, 0, 0);
+        t.setPadding(Theme.dp(12), 0, 0, 0);
         row.addView(t, Ui.lp(0, Ui.WRAP, 1));
         if (badge != null) {
             TextView b = Ui.text(this, badge, 12, 0xFFFFFFFF);
@@ -274,40 +295,141 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         }
         row.setClickable(true);
         row.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = Ui.lpMargins(Ui.MATCH, Theme.dp(44), Theme.dp(4), 0, Theme.dp(4), 0);
-        row.setLayoutParams(lp);
+        row.setLayoutParams(Ui.lpMargins(Ui.MATCH, Theme.dp(40), Theme.dp(4), Theme.dp(1), Theme.dp(4), Theme.dp(1)));
         return row;
+    }
+
+    private View drawerItem(String icon, String label, boolean selected, String badge, View.OnClickListener l) {
+        return drawerItem(Ui.icon(this, icon, 22, selected ? Theme.primary : Theme.sidebarIcon), label, selected,
+                badge, l);
+    }
+
+    // ------------------------------------------------------------------ panels (ha-sidebar.ts)
+
+    private String defaultPanel() {
+        return hass.panels.has(HomeStrategy.HOME_PANEL) || hass.panels.length() == 0 ? HomeStrategy.HOME_PANEL
+                : "lovelace";
+    }
+
+    private String panelTitle(JSONObject p) {
+        String urlPath = J.str(p, "url_path", "");
+        String title = "profile".equals(urlPath) ? "profile" : J.str(p, "title");
+        if (title == null) return null;
+        String t = hass.localize.opt("panel." + title);
+        return t != null ? t : title;
+    }
+
+    private String panelTitle(String urlPath) {
+        JSONObject p = hass.panels.optJSONObject(urlPath);
+        String t = p == null ? null : panelTitle(p);
+        if (t == null && HomeStrategy.HOME_PANEL.equals(urlPath)) t = hass.localize.t("panel.home");
+        return t;
+    }
+
+    private static String panelIcon(JSONObject p) {
+        String icon = J.str(p, "icon");
+        if (icon != null) return icon;
+        if ("profile".equals(J.str(p, "component_name"))) return "mdi:account";
+        return "mdi:view-dashboard";
+    }
+
+    /** The sidebar panels, sorted like the frontend (default first, dashboards, built-ins, then by title). */
+    private List<JSONObject> sidebarPanels() {
+        final String def = defaultPanel();
+        List<String> order = J.strings(hass.sidebarData.opt("panelOrder"));
+        List<String> hidden = J.strings(hass.sidebarData.opt("hiddenPanels"));
+        List<JSONObject> list = new ArrayList<>();
+        Iterator<String> it = hass.panels.keys();
+        while (it.hasNext()) {
+            JSONObject p = hass.panels.optJSONObject(it.next());
+            if (p == null) continue;
+            String url = J.str(p, "url_path", "");
+            if ("profile".equals(url) || "config".equals(url) || "notfound".equals(url)) continue;
+            boolean isDefault = url.equals(def);
+            if (!isDefault && (J.str(p, "title") == null || !p.optBoolean("show_in_sidebar", true)
+                    || hidden.contains(url) || (!p.optBoolean("default_visible", true) && !order.contains(url)))) {
+                continue;
+            }
+            list.add(p);
+        }
+        final List<String> reverse = new ArrayList<>(order);
+        Collections.reverse(reverse);
+        final Collator collator = Collator.getInstance();
+        final String[] builtIn = {"energy", "map", "logbook", "history"};
+        Collections.sort(list, (a, b) -> {
+            String ua = J.str(a, "url_path", ""), ub = J.str(b, "url_path", "");
+            int ia = reverse.indexOf(ua), ib = reverse.indexOf(ub);
+            if (ia != ib) return ia < ib ? 1 : -1;
+            if (ua.equals(def)) return -1;
+            if (ub.equals(def)) return 1;
+            boolean la = "lovelace".equals(J.str(a, "component_name")), lb = "lovelace".equals(J.str(b, "component_name"));
+            if (la && lb) return collator.compare(J.str(a, "title", ""), J.str(b, "title", ""));
+            if (la) return -1;
+            if (lb) return 1;
+            int sa = indexOf(builtIn, ua), sb = indexOf(builtIn, ub);
+            if (sa >= 0 && sb >= 0) return sa - sb;
+            if (sa >= 0) return -1;
+            if (sb >= 0) return 1;
+            return collator.compare(J.str(a, "title", ""), J.str(b, "title", ""));
+        });
+        return list;
+    }
+
+    private static int indexOf(String[] arr, String v) {
+        for (int i = 0; i < arr.length; i++) if (arr[i].equals(v)) return i;
+        return -1;
     }
 
     private void rebuildDrawer() {
         drawerItems.removeAllViews();
-        // Default dashboard, then the dashboards shown in the sidebar.
-        String defaultTitle = getString(R.string.overview);
-        drawerItems.addView(drawerItem("mdi:view-dashboard", defaultTitle, dashboardPath == null, null,
-                v -> selectDashboard(null)));
-        JSONArray dashboards = hass.dashboards;
-        for (int i = 0; i < dashboards.length(); i++) {
-            final JSONObject d = dashboards.optJSONObject(i);
-            if (d == null || !d.optBoolean("show_in_sidebar", true)) continue;
-            if (d.optBoolean("require_admin", false) && !hass.isAdmin()) continue;
-            final String path = J.str(d, "url_path");
-            drawerItems.addView(drawerItem(J.str(d, "icon", "mdi:view-dashboard"), J.str(d, "title", path),
-                    TextUtils.equals(path, dashboardPath), null, v -> selectDashboard(path)));
+        drawerFixed.removeAllViews();
+        String current = panel;
+        for (final JSONObject p : sidebarPanels()) {
+            final String url = J.str(p, "url_path", "");
+            String title = panelTitle(p);
+            if (title == null) title = hass.localize.t("panel.home");
+            drawerItems.addView(drawerItem(panelIcon(p), title, url.equals(current), null, v -> {
+                closeDrawer(true);
+                backStack.clear();
+                openPanel(url, null);
+            }));
         }
-        View sep = Ui.divider(this);
-        LinearLayout.LayoutParams slp = Ui.lpMargins(Ui.MATCH, 1, 0, Theme.dp(4), 0, Theme.dp(4));
-        drawerItems.addView(sep, slp);
+        if (hass.panels.length() == 0) {
+            drawerItems.addView(drawerItem("mdi:home", hass.localize.t("panel.home"), true, null,
+                    v -> closeDrawer(true)));
+        }
+        drawerFixed.addView(Ui.divider(this), Ui.lpMargins(Ui.MATCH, 1, 0, 0, 0, Theme.dp(4)));
+        drawerFixed.addView(drawerItem("mdi:cog", hass.localize.t("panel.config"), false, null, v -> {
+            closeDrawer(false);
+            startActivity(new Intent(this, SettingsActivity.class));
+        }));
         int n = hass.notifications.size();
-        drawerItems.addView(drawerItem("mdi:bell-outline", getString(R.string.notifications), false,
+        drawerFixed.addView(drawerItem("mdi:bell", hass.localize.t("ui.notification_drawer.title"), false,
                 n > 0 ? String.valueOf(n) : null, v -> {
                     closeDrawer(false);
                     showNotifications();
                 }));
-        drawerItems.addView(drawerItem("mdi:cog", getString(R.string.settings), false, null, v -> {
+        String user = J.str(hass.user, "name", "");
+        drawerFixed.addView(drawerItem(userBadge(user), user, false, null, v -> {
             closeDrawer(false);
-            startActivity(new Intent(this, SettingsActivity.class));
+            startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_PROFILE, true));
         }));
         notificationDot.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    /** The user's initials in a colored circle (ha-user-badge). */
+    private View userBadge(String name) {
+        StringBuilder initials = new StringBuilder();
+        for (String part : name.trim().split("\\s+")) {
+            if (!part.isEmpty() && initials.length() < 2) initials.append(Character.toUpperCase(part.charAt(0)));
+        }
+        TextView t = Ui.text(this, initials.toString(), 12, 0xFFFFFFFF);
+        t.setTypeface(Ui.MEDIUM);
+        t.setGravity(Gravity.CENTER);
+        t.setBackgroundDrawable(Ui.round(Theme.primary, 14));
+        FrameLayout f = new FrameLayout(this);
+        f.addView(t, new FrameLayout.LayoutParams(Theme.dp(28), Theme.dp(28), Gravity.CENTER));
+        return f;
     }
 
     private void openDrawer(boolean animate) {
@@ -352,19 +474,24 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     public void onBackPressed() {
         if (drawerOpen) {
             closeDrawer(true);
-        } else if (!viewStack.isEmpty()) {
-            goBackFromSubview();
+        } else if (!backStack.isEmpty()) {
+            goBack();
+        } else if (!TextUtils.equals(panel, defaultPanel())) {
+            openPanel(defaultPanel(), null);
         } else {
             // Keep the activity (and its state) like a home screen app.
             moveTaskToBack(true);
         }
     }
 
+    private float edgeStartX;
+    private boolean edgeTracking;
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         // Swipe from the left edge opens the drawer.
         if (!drawerOpen && ev.getActionMasked() == MotionEvent.ACTION_DOWN && ev.getX() < Theme.dp(12)
-                && viewStack.isEmpty()) {
+                && backStack.isEmpty()) {
             edgeStartX = ev.getX();
             edgeTracking = true;
         } else if (edgeTracking && ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
@@ -383,34 +510,64 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         return super.dispatchTouchEvent(ev);
     }
 
-    private float edgeStartX;
-    private boolean edgeTracking;
+    // ------------------------------------------------------------------ panel loading
 
-    // ------------------------------------------------------------------ dashboards
-
-    private void selectDashboard(String path) {
-        closeDrawer(true);
-        if (TextUtils.equals(path, dashboardPath) && config != null) {
-            if (viewIndex != 0 || !viewStack.isEmpty()) {
-                viewStack.clear();
-                showView(0, true);
-            }
-            return;
+    private boolean isLovelacePanel(String p) {
+        if (p == null) return false;
+        if ("lovelace".equals(p)) return true;
+        JSONObject info = hass.panels.optJSONObject(p);
+        if (info != null) return "lovelace".equals(J.str(info, "component_name"));
+        for (int i = 0; i < hass.dashboards.length(); i++) {
+            JSONObject d = hass.dashboards.optJSONObject(i);
+            if (d != null && p.equals(J.str(d, "url_path"))) return true;
         }
-        loadDashboard(path);
+        return false;
     }
 
-    private void loadDashboard(String path) {
-        dashboardPath = path;
+    private static String dashboardUrl(String p) {
+        return "lovelace".equals(p) ? null : p;
+    }
+
+    private boolean isGeneratedPanel(String p) {
+        return HomeStrategy.HOME_PANEL.equals(p) || HomeStrategy.isSummaryPanel(p);
+    }
+
+    /** Shows a panel, then the given view of it (path or index, null for the first one). */
+    private void openPanel(String p, String view) {
+        if (p == null) p = defaultPanel();
+        if (p.equals(panel) && config != null) {
+            int index = view == null ? 0 : findView(view);
+            showView(index < 0 ? 0 : index, true);
+            return;
+        }
+        panel = p;
         config = null;
         viewIndex = -1;
-        viewStack.clear();
+        pendingView = view;
         rebuildDrawer();
         updateTitle();
-        Dashboard.load(path, (cfg, fromCache) -> {
-            if (!TextUtils.equals(path, dashboardPath)) return;
-            onConfig(cfg, fromCache);
-        });
+        final String target = p;
+        if (HomeStrategy.HOME_PANEL.equals(p)) {
+            onConfig(HomeStrategy.dashboard(hass), false);
+        } else if (HomeStrategy.isSummaryPanel(p)) {
+            onConfig(HomeStrategy.panel(hass, p), false);
+        } else if (isLovelacePanel(p)) {
+            Dashboard.load(dashboardUrl(p), (cfg, fromCache) -> {
+                if (TextUtils.equals(target, panel)) onConfig(cfg, fromCache);
+            });
+        } else {
+            onConfig(unavailablePanel(p), false);
+        }
+    }
+
+    /** Panels this app does not draw natively (energy, history, add-ons...). */
+    private JSONObject unavailablePanel(String p) {
+        JSONObject info = hass.panels.optJSONObject(p);
+        String icon = info == null ? "mdi:application-outline" : panelIcon(info);
+        JSONObject card = J.obj("type", "empty-state", "icon", icon, "content_only", true,
+                "title", getString(R.string.panel_unavailable_title),
+                "content", getString(R.string.panel_unavailable_content));
+        return J.obj("views", J.arr(J.obj("type", "panel", "cards", J.arr(card))));
     }
 
     private void onConfig(JSONObject cfg, boolean fromCache) {
@@ -418,19 +575,27 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         String currentViewPath = first ? null : viewPath(viewIndex);
         config = cfg;
         int index = 0;
-        if (pendingPath != null) {
-            String p = pendingPath;
-            pendingPath = null;
-            navigate(p);
-            if (viewIndex >= 0) return;
-        }
-        String wanted = currentViewPath != null ? currentViewPath
-                : TextUtils.equals(dashboardPath, app.prefs.lastDashboard()) ? app.prefs.lastView() : null;
+        String wanted = pendingView != null ? pendingView : currentViewPath;
+        pendingView = null;
         if (wanted != null) {
             int i = findView(wanted);
             if (i >= 0) index = i;
         }
+        JSONObject v = views().optJSONObject(index);
+        // A subview restored without its parent: start from the main view.
+        if (first && v != null && v.optBoolean("subview", false) && backStack.isEmpty()) {
+            backStack.add("/" + panel + "/" + viewPath(firstMainView()));
+        }
         showView(index, first);
+    }
+
+    private int firstMainView() {
+        JSONArray v = views();
+        for (int i = 0; i < v.length(); i++) {
+            JSONObject o = v.optJSONObject(i);
+            if (o != null && !o.optBoolean("subview", false)) return i;
+        }
+        return 0;
     }
 
     private JSONArray views() {
@@ -494,9 +659,11 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         scroll.addView(content, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
         if (resetScroll || oldIndex != index) scroll.scrollTo(0, 0);
         else scroll.post(() -> scroll.scrollTo(0, scrollY));
-        android.util.Log.d("Main", "view rendered in " + (System.nanoTime() - t0) / 1000000 + " ms");
+        android.util.Log.d(TAG, "view rendered in " + (System.nanoTime() - t0) / 1000000 + " ms");
         if (!started) renderer.setActive(false);
-        if (!view.optBoolean("subview", false)) app.prefs.setLast(dashboardPath, viewPath(index));
+        if (!view.optBoolean("subview", false) && !HomeStrategy.isSummaryPanel(panel)) {
+            app.prefs.setLast(panel, viewPath(index));
+        }
         updateTitle();
         updateTabs();
     }
@@ -504,32 +671,25 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     private void updateTitle() {
         JSONObject view = views().optJSONObject(Math.max(0, viewIndex));
         String title = null;
-        boolean sub = view != null && view.optBoolean("subview", false) && !viewStack.isEmpty();
-        if (sub) title = J.str(view, "title");
-        if (title == null && config != null) title = J.str(config, "title");
-        if (title == null) {
-            if (dashboardPath == null) {
-                title = J.str(hass.config, "location_name", getString(R.string.overview));
-            } else {
-                for (int i = 0; i < hass.dashboards.length(); i++) {
-                    JSONObject d = hass.dashboards.optJSONObject(i);
-                    if (d != null && dashboardPath.equals(J.str(d, "url_path"))) title = J.str(d, "title");
-                }
+        boolean sub = view != null && view.optBoolean("subview", false);
+        if (sub || HomeStrategy.isSummaryPanel(panel)) title = J.str(view, "title");
+        if (title == null && config != null && !Dashboard.isGenerated(config)) title = J.str(config, "title");
+        if (title == null) title = panelTitle(panel);
+        if (title == null && isLovelacePanel(panel)) {
+            for (int i = 0; i < hass.dashboards.length(); i++) {
+                JSONObject d = hass.dashboards.optJSONObject(i);
+                if (d != null && panel.equals(J.str(d, "url_path"))) title = J.str(d, "title");
             }
         }
-        // Single view: the view title is more specific.
-        if (!sub && views().length() == 1 && view != null && J.str(view, "title") != null && config != null
-                && J.str(config, "title") == null) {
-            title = J.str(view, "title");
-        }
         titleView.setText(title == null ? getString(R.string.app_name) : title);
-        menuButton.setText(Mdi.glyph(sub ? "mdi:arrow-left" : "mdi:menu"));
+        menuButton.setText(Mdi.glyph(!backStack.isEmpty() ? "mdi:arrow-left" : "mdi:menu"));
     }
 
     private void updateTabs() {
         tabs.removeAllViews();
         JSONArray v = views();
-        boolean sub = !viewStack.isEmpty();
+        JSONObject current = v.optJSONObject(Math.max(0, viewIndex));
+        boolean sub = current != null && current.optBoolean("subview", false);
         int visible = 0;
         for (int i = 0; i < v.length(); i++) {
             JSONObject o = v.optJSONObject(i);
@@ -563,7 +723,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     }
 
     private View tab(JSONObject view, boolean selected) {
-        int color = selected ? Theme.headerText : Theme.alpha(Theme.headerText, 0.7f);
+        int color = selected ? Theme.primary : Theme.alpha(Theme.headerText, 0.7f);
         FrameLayout f = new FrameLayout(this);
         f.setBackgroundDrawable(Ui.pressableRect());
         f.setClickable(true);
@@ -573,8 +733,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
             content = Ui.icon(this, icon, 22, color);
             f.setMinimumWidth(Theme.dp(52));
         } else {
-            TextView t = Ui.singleLine(Ui.text(this, J.str(view, "title", J.str(view, "path", "?")).toUpperCase(),
-                    13, color));
+            TextView t = Ui.singleLine(Ui.text(this, J.str(view, "title", J.str(view, "path", "?")), 14, color));
             t.setTypeface(Ui.MEDIUM);
             t.setGravity(Gravity.CENTER);
             content = t;
@@ -584,23 +743,20 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         f.addView(content, new FrameLayout.LayoutParams(Ui.WRAP, Ui.MATCH, Gravity.CENTER));
         if (selected) {
             View line = new View(this);
-            line.setBackgroundColor(Theme.headerText);
+            line.setBackgroundColor(Theme.primary);
             f.addView(line, new FrameLayout.LayoutParams(Ui.MATCH, Theme.dp(2), Gravity.BOTTOM));
         }
         return f;
     }
 
-    private void goBackFromSubview() {
-        if (viewStack.isEmpty()) return;
-        JSONObject view = views().optJSONObject(viewIndex);
-        String back = view == null ? null : J.str(view, "back_path");
-        int parent = viewStack.remove(viewStack.size() - 1);
-        if (back != null) {
-            viewStack.clear();
-            navigate(back);
-            return;
-        }
-        showView(parent, true);
+    private String currentPath() {
+        return "/" + panel + (viewIndex >= 0 ? "/" + viewPath(viewIndex) : "");
+    }
+
+    private void goBack() {
+        if (backStack.isEmpty()) return;
+        String path = backStack.remove(backStack.size() - 1);
+        go(path);
     }
 
     // ------------------------------------------------------------------ CardContext.Host
@@ -608,50 +764,60 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     @Override
     public void openMoreInfo(String entityId) {
         if (entityId == null) return;
-        MoreInfo.show(this, this, entityId);
+        if (moreInfo != null && moreInfo.isShowing()) moreInfo.dismiss();
+        moreInfo = MoreInfo.show(this, this, entityId);
     }
 
+    /**
+     * Navigates like the frontend: "/panel/view", a view path relative to the current panel, or
+     * "entityId:..." (notification links). "historyBack=1" and subviews can be left with the back arrow.
+     */
     @Override
     public void navigate(String path) {
-        if (path == null) return;
+        if (path == null || path.isEmpty()) return;
         if (path.startsWith("entityId:")) {
             openMoreInfo(path.substring("entityId:".length()));
             return;
         }
-        // Strip query and hash ("?edit=1", "#...").
+        boolean historyBack = path.contains("historyBack=1");
         int q = path.indexOf('?');
         if (q >= 0) path = path.substring(0, q);
         int h = path.indexOf('#');
         if (h >= 0) path = path.substring(0, h);
-        if (path.startsWith("/")) path = path.substring(1);
-        String[] parts = path.split("/");
+        if (path.isEmpty()) return;
+        String target = path.startsWith("/") ? path : "/" + panel + "/" + path;
+        String targetPanel = target.substring(1).split("/")[0];
+        boolean intoSubview = false;
+        if (targetPanel.equals(panel) && config != null) {
+            String[] parts = target.substring(1).split("/");
+            int i = parts.length > 1 ? findView(parts[1]) : -1;
+            JSONObject v = i >= 0 ? views().optJSONObject(i) : null;
+            intoSubview = v != null && v.optBoolean("subview", false);
+        }
+        if (historyBack || intoSubview) backStack.add(currentPath());
+        else backStack.clear();
+        go(target);
+    }
+
+    /** Opens an absolute path without touching the back stack. */
+    private void go(String path) {
+        String[] parts = path.replaceFirst("^/", "").split("/");
         if (parts.length == 0 || parts[0].isEmpty()) return;
-        String dash = parts[0];
+        String p = parts[0];
         String view = parts.length > 1 ? parts[1] : null;
-        String target = "lovelace".equals(dash) ? null : dash;
-        boolean isDashboard = target == null;
-        for (int i = 0; !isDashboard && i < hass.dashboards.length(); i++) {
-            JSONObject d = hass.dashboards.optJSONObject(i);
-            if (d != null && dash.equals(J.str(d, "url_path"))) isDashboard = true;
-        }
-        if (!isDashboard) {
-            app.toast(getString(R.string.unsupported_card, "/" + path));
+        if ("config".equals(p) || "profile".equals(p)) {
+            if (!backStack.isEmpty()) backStack.remove(backStack.size() - 1);
+            startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_PROFILE,
+                    "profile".equals(p)));
             return;
         }
-        if (!TextUtils.equals(target, dashboardPath) || config == null) {
-            pendingPath = "/" + path;
-            if (!TextUtils.equals(target, dashboardPath)) loadDashboard(target);
+        if (!hass.panels.has(p) && !isLovelacePanel(p) && !isGeneratedPanel(p) && hass.panels.length() > 0) {
+            app.toast(getString(R.string.unsupported_card, path));
+            if (!backStack.isEmpty()) backStack.remove(backStack.size() - 1);
             return;
         }
-        int index = view == null ? 0 : findView(view);
-        if (index < 0) index = 0;
-        JSONObject v = views().optJSONObject(index);
-        if (v != null && v.optBoolean("subview", false) && viewIndex >= 0) {
-            viewStack.add(viewIndex);
-        } else {
-            viewStack.clear();
-        }
-        showView(index, true);
+        openPanel(p, view);
+        updateTitle();
     }
 
     @Override
@@ -663,7 +829,8 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
 
     @Override
     public void onHassChanged(int what) {
-        if ((what & (Hass.CHANGED_DASHBOARDS | Hass.CHANGED_NOTIFICATIONS | Hass.CHANGED_USER)) != 0) {
+        if ((what & (Hass.CHANGED_DASHBOARDS | Hass.CHANGED_NOTIFICATIONS | Hass.CHANGED_USER
+                | Hass.CHANGED_PANELS)) != 0) {
             rebuildDrawer();
             updateTitle();
         }
@@ -671,23 +838,30 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
             // Texts and icons come from these: redraw the current view.
             showView(viewIndex, false);
         }
-        if ((what & Hass.CHANGED_REGISTRIES) != 0 && config != null && Dashboard.isGenerated(config)) {
-            regenerate();
+        if ((what & (Hass.CHANGED_REGISTRIES | Hass.CHANGED_HOME | Hass.CHANGED_PANELS | Hass.CHANGED_CONFIG)) != 0
+                && config != null && Dashboard.isGenerated(config)) {
+            scheduleRegenerate();
         }
     }
 
     @Override
     public void onEntitySetChanged() {
-        if (config != null && Dashboard.isGenerated(config)) {
-            root.removeCallbacks(regenerateRunnable);
-            root.postDelayed(regenerateRunnable, 1000);
-        }
+        if (config != null && Dashboard.isGenerated(config)) scheduleRegenerate();
+    }
+
+    private void scheduleRegenerate() {
+        root.removeCallbacks(regenerateRunnable);
+        root.postDelayed(regenerateRunnable, 600);
     }
 
     private final Runnable regenerateRunnable = this::regenerate;
 
     private void regenerate() {
-        JSONObject cfg = Generator.generate(hass);
+        if (config == null) return;
+        JSONObject cfg;
+        if (HomeStrategy.HOME_PANEL.equals(panel)) cfg = HomeStrategy.dashboard(hass);
+        else if (HomeStrategy.isSummaryPanel(panel)) cfg = HomeStrategy.panel(hass, panel);
+        else cfg = Generator.generate(hass);
         if (cfg.toString().equals(config.toString())) return;
         onConfig(cfg, false);
     }
@@ -696,7 +870,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     public void onStateChanged(HaClient.State state) {
         updateBanner(state);
         if (state == HaClient.State.CONNECTED) {
-            Dashboard.fetch(dashboardPath, config, this::onConfig);
+            if (isLovelacePanel(panel)) Dashboard.fetch(dashboardUrl(panel), config, this::onConfig);
         } else if (state == HaClient.State.AUTH_FAILED) {
             app.prefs.setTokens(null, null, 0);
             app.client.clearAuthFailure();
@@ -722,19 +896,21 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     // ------------------------------------------------------------------ notifications
 
     private void showNotifications() {
+        Localize l = hass.localize;
         LinearLayout list = Ui.vertical(this);
         list.setPadding(Theme.dp(16), Theme.dp(8), Theme.dp(16), Theme.dp(8));
         if (hass.notifications.isEmpty()) {
-            list.addView(Ui.text(this, getString(R.string.no_notifications), 14, Theme.textSecondary));
+            list.addView(Ui.text(this, l.t("ui.notification_drawer.empty"), 14, Theme.textSecondary));
         }
         for (final JSONObject n : hass.notifications.values()) {
             if (n == null) continue;
-            LinearLayout item = Ui.vertical(this);
+            final LinearLayout item = Ui.vertical(this);
             item.setPadding(0, Theme.dp(8), 0, Theme.dp(8));
             String title = J.str(n, "title");
             if (title != null) item.addView(Ui.title(this, title, 15));
             TextView msg = Ui.text(this, Markdown.toSpanned(J.str(n, "message", "")), 14, Theme.textPrimary);
             msg.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+            msg.setLinkTextColor(Theme.primary);
             item.addView(msg);
             long created = app.format.parseIso(J.str(n, "created_at"));
             LinearLayout foot = Ui.horizontal(this);
@@ -754,11 +930,11 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         sv.addView(list);
         AlertDialog.Builder b = new AlertDialog.Builder(this, Theme.dark ? AlertDialog.THEME_HOLO_DARK
                 : AlertDialog.THEME_HOLO_LIGHT)
-                .setTitle(R.string.notifications)
+                .setTitle(l.t("ui.notification_drawer.title"))
                 .setView(sv)
-                .setPositiveButton(R.string.close, null);
+                .setPositiveButton(l.t("ui.notification_drawer.close"), null);
         if (hass.notifications.size() > 1) {
-            b.setNeutralButton(R.string.dismiss_all, (d, w) -> {
+            b.setNeutralButton(l.t("ui.notification_drawer.dismiss_all"), (d, w) -> {
                 for (JSONObject n : new ArrayList<>(hass.notifications.values())) {
                     app.client.callService("persistent_notification", "dismiss", null,
                             J.obj("notification_id", J.str(n, "notification_id")));

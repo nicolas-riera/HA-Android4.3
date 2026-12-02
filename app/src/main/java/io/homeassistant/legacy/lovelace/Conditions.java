@@ -63,6 +63,12 @@ public final class Conditions {
             }
             case "screen":
                 return mediaQuery(J.str(c, "media_query"), ctx);
+            case "view_columns": {
+                int columns = ctx == null ? 1 : ctx.viewColumns;
+                if (c.has("min") && columns < c.optInt("min")) return false;
+                if (c.has("max") && columns > c.optInt("max")) return false;
+                return true;
+            }
             case "user": {
                 List<String> users = J.strings(c.opt("users"));
                 return users.contains(hass.userId());

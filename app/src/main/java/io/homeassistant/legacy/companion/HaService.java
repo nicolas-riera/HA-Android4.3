@@ -34,16 +34,16 @@ import io.homeassistant.legacy.util.J;
 import io.homeassistant.legacy.widget.EntityWidgetProvider;
 
 /**
- * Background connection: receives notifications through the WebSocket push channel (no Firebase on these
- * devices), keeps widgets up to date and reports sensors. Runs in the foreground (minimum priority
- * notification) when the persistent connection is enabled, otherwise only while the app is visible.
+ * Live connection: receives notifications through the WebSocket push channel (no Firebase on these
+ * devices), keeps widgets up to date and reports sensor changes as they happen. Runs while the app is
+ * visible, or all the time (foreground, minimum priority notification) when the persistent connection is
+ * enabled. Periodic updates without a connection are done by {@link BackgroundUpdate}.
  */
 public final class HaService extends Service {
     private static final String TAG = "HaService";
     public static final String ACTION_FOREGROUND = "foreground", ACTION_BACKGROUND = "background",
             ACTION_UPDATE_SENSORS = "update_sensors";
     private static final int ONGOING_ID = 1;
-    private static final long SENSOR_INTERVAL = 15 * 60 * 1000L;
     private static final long SENSOR_MIN_DELAY = 20 * 1000L;
 
     private App app;
@@ -80,7 +80,6 @@ public final class HaService extends Service {
         f.addAction(TelephonyManager.ACTION_PHONE_STATE_CHANGED);
         f.addAction("android.net.wifi.STATE_CHANGE");
         registerReceiver(sensorReceiver, f);
-        main.postDelayed(periodic, 5000);
     }
 
     @Override
@@ -134,14 +133,6 @@ public final class HaService extends Service {
     }
 
     // ------------------------------------------------------------------ sensors
-
-    private final Runnable periodic = new Runnable() {
-        @Override
-        public void run() {
-            scheduleSensors(0);
-            main.postDelayed(this, SENSOR_INTERVAL);
-        }
-    };
 
     private final Runnable sensorRunnable = () -> {
         lastSensorUpdate = System.currentTimeMillis();

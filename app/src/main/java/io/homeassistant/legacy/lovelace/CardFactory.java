@@ -12,7 +12,10 @@ import java.util.List;
 import io.homeassistant.legacy.core.Entity;
 import io.homeassistant.legacy.lovelace.cards.EntitiesCard;
 import io.homeassistant.legacy.lovelace.cards.GlanceCard;
+import io.homeassistant.legacy.lovelace.cards.HeadingCard;
+import io.homeassistant.legacy.lovelace.cards.HomeCards;
 import io.homeassistant.legacy.lovelace.cards.LayoutCards;
+import io.homeassistant.legacy.lovelace.cards.TileCard;
 import io.homeassistant.legacy.lovelace.cards.UnsupportedCard;
 import io.homeassistant.legacy.util.J;
 
@@ -45,6 +48,27 @@ public final class CardFactory {
                 return new LayoutCards.Stack(ctx, cfg, false);
             case "grid":
                 return new LayoutCards.Grid(ctx, cfg);
+            case "tile":
+            case "picture-entity":
+                return new TileCard(ctx, cfg);
+            case "heading":
+                return new HeadingCard(ctx, cfg);
+            case "area":
+                return new HomeCards.AreaCard(ctx, cfg);
+            case "home-summary":
+                return new HomeCards.SummaryCard(ctx, cfg);
+            case "repairs":
+                return new HomeCards.AdminCard(ctx, cfg, false);
+            case "updates":
+                return new HomeCards.AdminCard(ctx, cfg, true);
+            case "shortcut":
+                return new HomeCards.ShortcutCard(ctx, cfg);
+            case "empty-state":
+                return new HomeCards.EmptyStateCard(ctx, cfg);
+            case "markdown":
+                return new HomeCards.MarkdownCard(ctx, cfg);
+            case "discovered-devices":
+                return new LayoutCards.Stack(ctx, J.obj("cards", new JSONArray()), true);
             default:
                 return new UnsupportedCard(ctx, cfg, type);
         }

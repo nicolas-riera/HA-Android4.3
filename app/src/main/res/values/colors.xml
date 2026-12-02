@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#03A9F4</color>
-    <color name="primary_dark">#0288D1</color>
-    <color name="background">#FAFAFA</color>
-    <color name="text_primary">#212121</color>
-    <color name="text_secondary">#727272</color>
+    <!-- Home Assistant 2026 dark theme (the default): the window shows these before the first frame. -->
+    <color name="primary">#009AC7</color>
+    <color name="primary_dark">#007FA6</color>
+    <color name="background">#111111</color>
+    <color name="text_primary">#E1E1E1</color>
+    <color name="text_secondary">#9B9B9B</color>
 </resources>

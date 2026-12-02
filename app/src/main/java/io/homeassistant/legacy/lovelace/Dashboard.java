@@ -55,6 +55,7 @@ public final class Dashboard {
             JSONObject config;
             if (ok && r instanceof JSONObject) {
                 config = (JSONObject) r;
+                hass.writeCache(cacheKey(urlPath) + "_raw", config.toString());
                 JSONObject strategy = config.optJSONObject("strategy");
                 if (strategy != null) config = fromStrategy(hass, strategy);
             } else if (e != null && "config_not_found".equals(J.str(e, "code"))) {

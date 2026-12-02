@@ -108,7 +108,8 @@ public final class Registry {
     public void setEntities(JSONObject result) {
         entities.clear();
         if (result == null) return;
-        JSONArray categories = result.optJSONArray("entity_categories");
+        // {"0": "config", "1": "diagnostic"} (an array in older versions).
+        Object categories = result.opt("entity_categories");
         JSONArray arr = result.optJSONArray("entities");
         if (arr == null) return;
         for (int i = 0; i < arr.length(); i++) {
@@ -123,12 +124,21 @@ public final class Registry {
             e.icon = J.str(o, "ic");
             e.name = J.str(o, "en");
             e.hidden = o.optBoolean("hb", false);
-            e.hasEntityName = o.optBoolean("hn", false);
+            // "hn" before 2026, then "np" (name prefix): "device" when the device name is prepended.
+            e.hasEntityName = o.optBoolean("hn", false) || "device".equals(J.str(o, "np"));
             if (o.has("dp")) e.displayPrecision = o.optInt("dp", -1);
-            if (o.has("ec") && categories != null) {
+            if (o.has("ec")) {
                 Object ec = o.opt("ec");
-                if (ec instanceof Number) e.entityCategory = categories.optString(((Number) ec).intValue(), null);
-                else if (ec instanceof String) e.entityCategory = (String) ec;
+                if (ec instanceof Number) {
+                    int index = ((Number) ec).intValue();
+                    if (categories instanceof JSONObject) {
+                        e.entityCategory = ((JSONObject) categories).optString(String.valueOf(index), null);
+                    } else if (categories instanceof JSONArray) {
+                        e.entityCategory = ((JSONArray) categories).optString(index, null);
+                    }
+                } else if (ec instanceof String) {
+                    e.entityCategory = (String) ec;
+                }
             }
             if (o.has("lb")) e.labels = J.strings(o.opt("lb"));
             entities.put(e.entityId, e);

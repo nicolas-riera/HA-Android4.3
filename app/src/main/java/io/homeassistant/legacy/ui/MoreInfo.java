@@ -75,8 +75,10 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
         void update(Entity e);
     }
 
-    public static void show(Context c, CardContext.Host host, String entityId) {
-        new MoreInfo(c, host, entityId).open();
+    public static Dialog show(Context c, CardContext.Host host, String entityId) {
+        MoreInfo m = new MoreInfo(c, host, entityId);
+        m.open();
+        return m.dialog;
     }
 
     private MoreInfo(Context c, CardContext.Host host, String entityId) {

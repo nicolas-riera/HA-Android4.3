@@ -42,6 +42,7 @@ public final class App extends Application {
         hass = new Hass(this, client);
         icons = new Icons(hass);
         format = new Format(this, hass);
+        io.homeassistant.legacy.companion.BackgroundUpdate.schedule(this);
     }
 
     public void toast(String message) {

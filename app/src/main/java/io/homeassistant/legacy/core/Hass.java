@@ -33,7 +33,7 @@ public final class Hass {
 
     public static final int CHANGED_CONFIG = 1, CHANGED_REGISTRIES = 2, CHANGED_TRANSLATIONS = 4,
             CHANGED_ICONS = 8, CHANGED_DASHBOARDS = 16, CHANGED_USER = 32, CHANGED_NOTIFICATIONS = 64,
-            CHANGED_PANELS = 128;
+            CHANGED_PANELS = 128, CHANGED_HOME = 256, CHANGED_ENERGY = 512;
 
     public interface Listener {
         void onHassChanged(int what);
@@ -51,6 +51,20 @@ public final class Hass {
     public JSONArray dashboards = new JSONArray();
     public JSONObject panels = new JSONObject();
     public final Map<String, JSONObject> notifications = new LinkedHashMap<>();
+    /** Frontend strings (bundled). */
+    public final Localize localize;
+    /** Home panel settings ("home" system data: favorite_entities, shortcuts...). */
+    public JSONObject homeData = new JSONObject();
+    /** Security panel settings ("security" system data: alert_entities...). */
+    public JSONObject securityData = new JSONObject();
+    /** Entities suggested by the usage_prediction integration. */
+    public JSONArray commonControls = new JSONArray();
+    /** Sidebar order and hidden panels ("sidebar" user data). */
+    public JSONObject sidebarData = new JSONObject();
+    /** Energy preferences (null when not configured). */
+    public JSONObject energyPrefs;
+    /** Today's energy consumption in kWh (NaN when unknown). */
+    public double energyToday = Double.NaN;
 
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -70,6 +84,7 @@ public final class Hass {
         if ("pt".equals(lang) && "BR".equals(country)) lang = "pt-BR";
         else if ("zh".equals(lang)) lang = "TW".equals(country) || "HK".equals(country) ? "zh-Hant" : "zh-Hans";
         language = lang;
+        localize = new Localize(this.context, lang);
     }
 
     public String language() {
@@ -127,6 +142,11 @@ public final class Hass {
             final JSONObject ic = J.parse(readCache("icons"));
             final JSONArray dash = J.parseArray(readCache("dashboards"));
             final JSONObject pan = J.parse(readCache("panels"));
+            final JSONObject home = J.parse(readCache("home"));
+            final JSONObject sec = J.parse(readCache("security"));
+            final JSONArray cc = J.parseArray(readCache("common_controls"));
+            final JSONObject side = J.parse(readCache("sidebar"));
+            final JSONObject energy = J.parse(readCache("energy_prefs"));
             final Registry tmp = new Registry();
             tmp.setAreas(areas);
             tmp.setFloors(floors);
@@ -149,6 +169,11 @@ public final class Hass {
                     if (ic != null && icons.length() == 0) icons = ic;
                     if (dash != null && dashboards.length() == 0) dashboards = dash;
                     if (pan != null && panels.length() == 0) panels = pan;
+                    if (home != null && homeData.length() == 0) homeData = home;
+                    if (sec != null && securityData.length() == 0) securityData = sec;
+                    if (cc != null && commonControls.length() == 0) commonControls = cc;
+                    if (side != null && sidebarData.length() == 0) sidebarData = side;
+                    if (energy != null && energyPrefs == null) energyPrefs = energy;
                 }
                 if (done != null) done.run();
             });
@@ -181,6 +206,7 @@ public final class Hass {
                 notifyChanged(CHANGED_PANELS);
             }
         });
+        loadHomeData();
         if (registryEvents == null) {
             // Refresh registries when they change (debounced).
             for (String type : new String[]{"entity_registry_updated", "device_registry_updated",
@@ -195,6 +221,123 @@ public final class Hass {
     }
 
     private final Runnable reloadRegistries = this::loadRegistries;
+
+    /** Home panel data: settings, suggested entities, sidebar settings and energy. */
+    public void loadHomeData() {
+        client.send(HaClient.newCommand("frontend/get_system_data").putSafe("key", "home"), (ok, r, e) -> {
+            if (!ok || !(r instanceof JSONObject)) return;
+            JSONObject v = ((JSONObject) r).optJSONObject("value");
+            homeData = v == null ? new JSONObject() : v;
+            writeCache("home", homeData.toString());
+            notifyChanged(CHANGED_HOME);
+        });
+        client.send(HaClient.newCommand("frontend/get_system_data").putSafe("key", "security"), (ok, r, e) -> {
+            if (!ok || !(r instanceof JSONObject)) return;
+            JSONObject v = ((JSONObject) r).optJSONObject("value");
+            securityData = v == null ? new JSONObject() : v;
+            writeCache("security", securityData.toString());
+            notifyChanged(CHANGED_HOME);
+        });
+        client.send(HaClient.newCommand("frontend/get_user_data").putSafe("key", "sidebar"), (ok, r, e) -> {
+            if (!ok || !(r instanceof JSONObject)) return;
+            JSONObject v = ((JSONObject) r).optJSONObject("value");
+            sidebarData = v == null ? new JSONObject() : v;
+            writeCache("sidebar", sidebarData.toString());
+            notifyChanged(CHANGED_PANELS);
+        });
+        loadCommonControls();
+        if (hasComponent("energy")) {
+            client.send(HaClient.newCommand("energy/get_prefs"), (ok, r, e) -> {
+                energyPrefs = ok && r instanceof JSONObject ? (JSONObject) r : null;
+                writeCache("energy_prefs", energyPrefs == null ? "null" : energyPrefs.toString());
+                notifyChanged(CHANGED_HOME);
+                loadEnergyToday();
+            });
+        }
+    }
+
+    public void loadCommonControls() {
+        if (!hasComponent("usage_prediction")) return;
+        client.send(HaClient.newCommand("usage_prediction/common_control"), (ok, r, e) -> {
+            if (!ok || !(r instanceof JSONObject)) return;
+            JSONArray list = ((JSONObject) r).optJSONArray("entities");
+            if (list == null) list = new JSONArray();
+            if (list.toString().equals(commonControls.toString())) return;
+            commonControls = list;
+            writeCache("common_controls", list.toString());
+            notifyChanged(CHANGED_HOME);
+        });
+    }
+
+    /** Whether a grid consumption source is configured (the frontend's condition for the energy summary). */
+    public boolean hasGridEnergy() {
+        JSONArray sources = energyPrefs == null ? null : energyPrefs.optJSONArray("energy_sources");
+        if (sources == null) return false;
+        for (int i = 0; i < sources.length(); i++) {
+            JSONObject s = sources.optJSONObject(i);
+            if (s == null || !"grid".equals(J.str(s, "type"))) continue;
+            if (J.str(s, "stat_energy_from") != null) return true;
+            JSONArray from = s.optJSONArray("flow_from");
+            if (from != null && from.length() > 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Today's home consumption: grid import - grid export + solar production + battery discharge - battery
+     * charge, from the long term statistics.
+     */
+    public void loadEnergyToday() {
+        JSONArray sources = energyPrefs == null ? null : energyPrefs.optJSONArray("energy_sources");
+        if (sources == null) return;
+        final List<String> plus = new ArrayList<>(), minus = new ArrayList<>();
+        for (int i = 0; i < sources.length(); i++) {
+            JSONObject s = sources.optJSONObject(i);
+            if (s == null) continue;
+            String type = J.str(s, "type", "");
+            if ("grid".equals(type)) {
+                addStat(plus, J.str(s, "stat_energy_from"));
+                addStat(minus, J.str(s, "stat_energy_to"));
+                JSONArray from = s.optJSONArray("flow_from"), to = s.optJSONArray("flow_to");
+                for (int j = 0; from != null && j < from.length(); j++)
+                    addStat(plus, J.str(from.optJSONObject(j), "stat_energy_from"));
+                for (int j = 0; to != null && j < to.length(); j++)
+                    addStat(minus, J.str(to.optJSONObject(j), "stat_energy_to"));
+            } else if ("solar".equals(type)) {
+                addStat(plus, J.str(s, "stat_energy_from"));
+            } else if ("battery".equals(type)) {
+                addStat(plus, J.str(s, "stat_energy_from"));
+                addStat(minus, J.str(s, "stat_energy_to"));
+            }
+        }
+        if (plus.isEmpty()) return;
+        final int total = plus.size() + minus.size();
+        final double[] sum = {0};
+        final int[] remaining = {total};
+        final boolean[] failed = {false};
+        for (int i = 0; i < total; i++) {
+            final boolean positive = i < plus.size();
+            String id = positive ? plus.get(i) : minus.get(i - plus.size());
+            client.send(HaClient.newCommand("recorder/statistic_during_period").putSafe("statistic_id", id)
+                    .putSafe("calendar", J.obj("period", "day")).putSafe("types", J.arr("change"))
+                    .putSafe("units", J.obj("energy", "kWh")), (ok, r, e) -> {
+                if (ok && r instanceof JSONObject) {
+                    double v = ((JSONObject) r).optDouble("change", 0);
+                    if (!Double.isNaN(v)) sum[0] += positive ? v : -v;
+                } else {
+                    failed[0] = true;
+                }
+                if (--remaining[0] == 0) {
+                    energyToday = failed[0] && sum[0] == 0 ? Double.NaN : Math.max(0, sum[0]);
+                    notifyChanged(CHANGED_ENERGY);
+                }
+            });
+        }
+    }
+
+    private static void addStat(List<String> list, String id) {
+        if (id != null && !list.contains(id)) list.add(id);
+    }
 
     public void loadRegistries() {
         final int[] remaining = {4};
@@ -396,6 +539,12 @@ public final class Hass {
         user = new JSONObject();
         dashboards = new JSONArray();
         panels = new JSONObject();
+        homeData = new JSONObject();
+        securityData = new JSONObject();
+        commonControls = new JSONArray();
+        sidebarData = new JSONObject();
+        energyPrefs = null;
+        energyToday = Double.NaN;
         notifications.clear();
         registry.entities.clear();
         registry.devices.clear();

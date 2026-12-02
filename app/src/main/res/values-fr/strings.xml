@@ -158,7 +158,7 @@
     <string name="settings_keep_screen_on_summary">Pendant l\'affichage d\'un tableau de bord</string>
     <string name="settings_companion">Fonctions compagnon</string>
     <string name="settings_persistent">Connexion permanente</string>
-    <string name="settings_persistent_summary">Rester connecté en arrière-plan pour recevoir les notifications et mettre à jour les widgets et les capteurs</string>
+    <string name="settings_persistent_summary">Rester connecté en arrière-plan : notifications instantanées et widgets en direct (consomme plus de batterie et de mémoire)</string>
     <string name="settings_sensors">Capteurs</string>
     <string name="settings_sensors_summary">Envoyés à Home Assistant par cet appareil</string>
     <string name="settings_update_sensors">Mettre à jour les capteurs</string>
@@ -184,4 +184,27 @@
     <string name="widget_action_toggle">Basculer</string>
     <string name="widget_action_refresh">Actualiser l\'état</string>
     <string name="widget_action_open">Ouvrir l\'application</string>
+    <string name="panel_unavailable_title">Non disponible sur cet appareil</string>
+    <string name="panel_unavailable_content">Ce panneau a besoin de l\'interface web de Home Assistant, qui ne peut pas fonctionner sur cet appareil.</string>
+    <string name="settings_background">Mises à jour en arrière-plan</string>
+    <string name="settings_background_enabled">Mettre à jour les widgets et les capteurs</string>
+    <string name="settings_background_enabled_summary">Toutes les %1$d minutes, sans rester connecté</string>
+    <string name="settings_only_charging">Uniquement en charge</string>
+    <string name="settings_only_charging_summary">Actuellement : %1$s</string>
+    <string name="battery_charging">en charge</string>
+    <string name="battery_discharging">sur batterie</string>
+    <string name="settings_interval">Intervalle</string>
+    <string name="interval_minutes">%1$d minutes</string>
+    <string name="settings_reconnect_wifi">Reconnecter le Wi-Fi</string>
+    <string name="settings_reconnect_wifi_summary">Si le réseau a décroché avant une mise à jour</string>
+    <string name="settings_last_update">Dernière mise à jour</string>
+    <string name="last_update_never">Jamais</string>
+    <string name="last_update_ok">%1$s · réussie</string>
+    <string name="last_update_network">%1$s · pas de réseau</string>
+    <string name="last_update_server">%1$s · serveur injoignable</string>
+    <string name="settings_update_now">Mettre à jour maintenant</string>
+    <string name="update_started">Mise à jour lancée</string>
+    <string name="settings_widgets">Widgets sur l\'écran d\'accueil : %1$d</string>
+    <string name="settings_widgets_summary">Ajoutez-les depuis la liste des widgets du lanceur</string>
+    <string name="settings_profile">Profil</string>
 </resources>
