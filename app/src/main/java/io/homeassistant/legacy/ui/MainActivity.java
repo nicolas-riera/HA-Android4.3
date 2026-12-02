@@ -90,6 +90,15 @@ public final class MainActivity extends Activity implements Page.Host, Hass.List
     private String pendingView;
     private boolean started;
     private Dialog moreInfo;
+    /** A generated panel waits for the states (it would first show up almost empty), at most a few seconds. */
+    private boolean waitingForStates, statesWaitOver;
+    private final Runnable statesTimeout = () -> {
+        statesWaitOver = true;
+        if (waitingForStates) {
+            waitingForStates = false;
+            openPanel(panel, pendingView);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -176,6 +185,7 @@ public final class MainActivity extends Activity implements Page.Host, Hass.List
         }
         if (renderer != null) renderer.destroy();
         if (page != null) page.destroy();
+        if (root != null) root.removeCallbacks(statesTimeout);
         super.onDestroy();
     }
 
@@ -573,6 +583,14 @@ public final class MainActivity extends Activity implements Page.Host, Hass.List
         rebuildDrawer();
         updateTitle();
         final String target = p;
+        if (isGeneratedPanel(p) && !hass.states.isLoaded() && !statesWaitOver) {
+            waitingForStates = true;
+            showLoading();
+            root.removeCallbacks(statesTimeout);
+            root.postDelayed(statesTimeout, 8000);
+            return;
+        }
+        waitingForStates = false;
         if (HomeStrategy.HOME_PANEL.equals(p)) {
             onConfig(HomeStrategy.dashboard(hass), false);
         } else if (HomeStrategy.isSummaryPanel(p)) {
@@ -791,6 +809,21 @@ public final class MainActivity extends Activity implements Page.Host, Hass.List
         String path = backStack.remove(backStack.size() - 1);
         transition = -1;
         go(path);
+    }
+
+    private void showLoading() {
+        if (renderer != null) {
+            renderer.destroy();
+            renderer = null;
+        }
+        scroll.removeAllViews();
+        FrameLayout f = new FrameLayout(this);
+        android.widget.ProgressBar spinner = new android.widget.ProgressBar(this);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Theme.dp(40), Theme.dp(40),
+                Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = Theme.dp(120);
+        f.addView(spinner, lp);
+        scroll.addView(f, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
     }
 
     /** Slides (forward / back) or fades new content in. */
@@ -1027,6 +1060,12 @@ public final class MainActivity extends Activity implements Page.Host, Hass.List
 
     @Override
     public void onEntitySetChanged() {
+        if (waitingForStates && hass.states.isLoaded()) {
+            waitingForStates = false;
+            root.removeCallbacks(statesTimeout);
+            openPanel(panel, pendingView);
+            return;
+        }
         if (config != null && Dashboard.isGenerated(config)) scheduleRegenerate();
     }
 
