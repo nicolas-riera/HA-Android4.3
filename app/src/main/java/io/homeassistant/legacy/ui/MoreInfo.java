@@ -71,6 +71,8 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
     private TextView bigIcon;
     private LinearLayout attributes;
     private Entity entity;
+    private HistoryCharts charts;
+    private boolean logbookCancelled;
 
     private interface Updater {
         void update(Entity e);
@@ -139,6 +141,7 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
         content.addView(head, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         addControls(content);
+        addHistory(content);
 
         attributes = Ui.vertical(context);
         content.addView(attributes, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -147,6 +150,8 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
         Window w = dialog.getWindow();
         w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         dialog.setOnDismissListener(d -> {
+            if (charts != null) charts.cancel();
+            logbookCancelled = true;
             app.hass.states.unlisten(entityId, this);
             Ticker.remove(this);
         });
@@ -240,6 +245,64 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
             TextView t = Ui.text(context, attribution, 12, Theme.textSecondary);
             t.setPadding(0, Theme.dp(8), 0, 0);
             attributes.addView(t);
+        }
+    }
+
+    /** A section title with a "show more" link on the right. */
+    private View sectionHeader(String title, final String path) {
+        LinearLayout row = Ui.horizontal(context);
+        TextView t = sectionTitle(title);
+        row.addView(t, Ui.lp(0, Ui.WRAP, 1));
+        TextView more = Ui.text(context, app.hass.localize.t("ui.dialogs.more_info_control.show_more"), 13,
+                Theme.primary);
+        more.setPadding(Theme.dp(8), Theme.dp(16), Theme.dp(4), Theme.dp(4));
+        more.setBackgroundDrawable(Ui.pressableRect());
+        more.setClickable(true);
+        more.setOnClickListener(v -> {
+            dialog.dismiss();
+            ctx.host.navigate(path + "?entity_id=" + entityId + "&historyBack=1");
+        });
+        row.addView(more);
+        return row;
+    }
+
+    /** The last day of history and activity, like the frontend's more-info content. */
+    private void addHistory(LinearLayout content) {
+        String d = entity.domain;
+        if ("scene".equals(d) || "button".equals(d) || "input_button".equals(d) || "event".equals(d)
+                || "notify".equals(d) || "tts".equals(d) || "stt".equals(d) || "conversation".equals(d)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long start = now - 24 * 3600000L;
+        if (app.hass.hasComponent("history")) {
+            content.addView(sectionHeader(app.hass.localize.t("ui.dialogs.more_info_control.history"), "/history"));
+            charts = new HistoryCharts(context);
+            content.addView(charts.view(), Ui.lp(Ui.MATCH, Ui.WRAP));
+            charts.load(java.util.Collections.singletonList(entityId), start, now);
+        }
+        // Numeric sensors are not in the logbook.
+        if (app.hass.hasComponent("logbook") && !io.homeassistant.legacy.core.History.isNumeric(entity)) {
+            content.addView(sectionHeader(app.hass.localize.t("ui.dialogs.more_info_control.logbook"), "/logbook"));
+            final LinearLayout list = Ui.vertical(context);
+            content.addView(list, Ui.lp(Ui.MATCH, Ui.WRAP));
+            Logbook.load(java.util.Collections.singletonList(entityId), start, now, entries -> {
+                if (logbookCancelled) return;
+                if (entries == null || entries.isEmpty()) {
+                    TextView t = Ui.text(context, app.hass.localize.t(entries == null
+                            ? "ui.components.logbook.retrieval_error" : "ui.components.logbook.entries_not_found"),
+                            14, Theme.textSecondary);
+                    t.setPadding(0, Theme.dp(8), 0, Theme.dp(8));
+                    list.addView(t);
+                    return;
+                }
+                for (int i = 0; i < Math.min(5, entries.size()); i++) {
+                    EntityRowView row = new EntityRowView(context);
+                    row.setRowClickable(false);
+                    Logbook.bind(row, entries.get(i), false);
+                    list.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+                }
+            });
         }
     }
 
@@ -449,62 +512,6 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
         return modes.length() == 1 && "onoff".equals(modes.optString(0));
     }
 
-    private void climateControls(LinearLayout content) {
-        final Entity e = entity;
-        final double step = e.num("target_temp_step", "°F".equals(e.attr("temperature_unit")) ? 1 : 0.5);
-        RowAdapter a = new RowAdapter();
-        final EntityRowView target = row(content, "mdi:thermometer", context.getString(R.string.target_temperature), a);
-        a.trailing = i -> {
-            Entity x = entity;
-            double t = x.num("temperature", Double.NaN);
-            if (Double.isNaN(t)) return;
-            t += i == 0 ? -step : step;
-            t = Math.max(x.num("min_temp", 7), Math.min(x.num("max_temp", 35), t));
-            call("set_temperature", "temperature", t);
-            // Show the new target immediately.
-            target.setSecondary(format.temperature(t, null));
-        };
-        updaters.add(x -> {
-            boolean show = x.hasAttr("temperature") && !x.attributes.isNull("temperature");
-            target.setVisibility(show ? View.VISIBLE : View.GONE);
-            target.setSecondary(format.temperature(x.num("temperature", 0), null));
-            target.setTrailingIcons(new String[]{"mdi:minus", "mdi:plus"}, new boolean[]{true, true});
-            target.setRowEnabled(!x.isUnavailable());
-        });
-        select(content, "mdi:thermostat", R.string.mode, x -> x.list("hvac_modes"), x -> x.state,
-                o -> call("set_hvac_mode", "hvac_mode", o), (x, o) -> format.state(x, o));
-        select(content, "mdi:tune", R.string.preset, x -> x.list("preset_modes"), x -> x.attr("preset_mode"),
-                o -> call("set_preset_mode", "preset_mode", o), attrOption("preset_mode"));
-        select(content, "mdi:fan", R.string.fan_mode, x -> x.list("fan_modes"), x -> x.attr("fan_mode"),
-                o -> call("set_fan_mode", "fan_mode", o), attrOption("fan_mode"));
-        select(content, "mdi:arrow-oscillating", R.string.swing_mode, x -> x.list("swing_modes"),
-                x -> x.attr("swing_mode"), o -> call("set_swing_mode", "swing_mode", o), attrOption("swing_mode"));
-    }
-
-    private void mediaControls(LinearLayout content) {
-        RowAdapter a = new RowAdapter();
-        final EntityRowView transport = row(content, "mdi:play-pause", "", a);
-        a.trailing = i -> {
-            String[] services = {"media_previous_track", "media_play_pause", "media_next_track"};
-            if (i >= 0 && i < services.length) call(services[i]);
-        };
-        updaters.add(x -> {
-            transport.setName(x.attr("media_title") == null ? format.state(x) : x.attr("media_title"));
-            transport.setSecondary(x.attr("media_artist"));
-            boolean playing = "playing".equals(x.state);
-            transport.setTrailingIcons(new String[]{"mdi:skip-previous", playing ? "mdi:pause" : "mdi:play",
-                    "mdi:skip-next"}, new boolean[]{x.supports(16), x.supports(1) || x.supports(16384), x.supports(32)});
-            transport.setVisibility(x.isActive() ? View.VISIBLE : View.GONE);
-        });
-        slider(content, "mdi:volume-high", R.string.volume, 0, 100, 1, x -> x.num("volume_level", 0) * 100,
-                v -> Math.round(v) + " %", v -> call("volume_set", "volume_level", Math.round(v) / 100.0),
-                x -> x.supports(4) && x.isActive());
-        select(content, "mdi:import", R.string.source, x -> x.list("source_list"), x -> x.attr("source"),
-                o -> call("select_source", "source", o), (x, o) -> o);
-        select(content, "mdi:surround-sound", R.string.sound_mode, x -> x.list("sound_mode_list"),
-                x -> x.attr("sound_mode"), o -> call("select_sound_mode", "sound_mode", o), (x, o) -> o);
-    }
-}
     private static boolean supportsAnyColorMode(Entity e, String... modes) {
         for (String m : modes) if (supportsColorMode(e, m)) return true;
         return false;
@@ -640,3 +647,59 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
         v.setBackgroundDrawable(Ui.round(color, 9, 0x66FFFFFF, 1));
     }
 
+    private void climateControls(LinearLayout content) {
+        final Entity e = entity;
+        final double step = e.num("target_temp_step", "°F".equals(e.attr("temperature_unit")) ? 1 : 0.5);
+        RowAdapter a = new RowAdapter();
+        final EntityRowView target = row(content, "mdi:thermometer", context.getString(R.string.target_temperature), a);
+        a.trailing = i -> {
+            Entity x = entity;
+            double t = x.num("temperature", Double.NaN);
+            if (Double.isNaN(t)) return;
+            t += i == 0 ? -step : step;
+            t = Math.max(x.num("min_temp", 7), Math.min(x.num("max_temp", 35), t));
+            call("set_temperature", "temperature", t);
+            // Show the new target immediately.
+            target.setSecondary(format.temperature(t, null));
+        };
+        updaters.add(x -> {
+            boolean show = x.hasAttr("temperature") && !x.attributes.isNull("temperature");
+            target.setVisibility(show ? View.VISIBLE : View.GONE);
+            target.setSecondary(format.temperature(x.num("temperature", 0), null));
+            target.setTrailingIcons(new String[]{"mdi:minus", "mdi:plus"}, new boolean[]{true, true});
+            target.setRowEnabled(!x.isUnavailable());
+        });
+        select(content, "mdi:thermostat", R.string.mode, x -> x.list("hvac_modes"), x -> x.state,
+                o -> call("set_hvac_mode", "hvac_mode", o), (x, o) -> format.state(x, o));
+        select(content, "mdi:tune", R.string.preset, x -> x.list("preset_modes"), x -> x.attr("preset_mode"),
+                o -> call("set_preset_mode", "preset_mode", o), attrOption("preset_mode"));
+        select(content, "mdi:fan", R.string.fan_mode, x -> x.list("fan_modes"), x -> x.attr("fan_mode"),
+                o -> call("set_fan_mode", "fan_mode", o), attrOption("fan_mode"));
+        select(content, "mdi:arrow-oscillating", R.string.swing_mode, x -> x.list("swing_modes"),
+                x -> x.attr("swing_mode"), o -> call("set_swing_mode", "swing_mode", o), attrOption("swing_mode"));
+    }
+
+    private void mediaControls(LinearLayout content) {
+        RowAdapter a = new RowAdapter();
+        final EntityRowView transport = row(content, "mdi:play-pause", "", a);
+        a.trailing = i -> {
+            String[] services = {"media_previous_track", "media_play_pause", "media_next_track"};
+            if (i >= 0 && i < services.length) call(services[i]);
+        };
+        updaters.add(x -> {
+            transport.setName(x.attr("media_title") == null ? format.state(x) : x.attr("media_title"));
+            transport.setSecondary(x.attr("media_artist"));
+            boolean playing = "playing".equals(x.state);
+            transport.setTrailingIcons(new String[]{"mdi:skip-previous", playing ? "mdi:pause" : "mdi:play",
+                    "mdi:skip-next"}, new boolean[]{x.supports(16), x.supports(1) || x.supports(16384), x.supports(32)});
+            transport.setVisibility(x.isActive() ? View.VISIBLE : View.GONE);
+        });
+        slider(content, "mdi:volume-high", R.string.volume, 0, 100, 1, x -> x.num("volume_level", 0) * 100,
+                v -> Math.round(v) + " %", v -> call("volume_set", "volume_level", Math.round(v) / 100.0),
+                x -> x.supports(4) && x.isActive());
+        select(content, "mdi:import", R.string.source, x -> x.list("source_list"), x -> x.attr("source"),
+                o -> call("select_source", "source", o), (x, o) -> o);
+        select(content, "mdi:surround-sound", R.string.sound_mode, x -> x.list("sound_mode_list"),
+                x -> x.attr("sound_mode"), o -> call("select_sound_mode", "sound_mode", o), (x, o) -> o);
+    }
+}
