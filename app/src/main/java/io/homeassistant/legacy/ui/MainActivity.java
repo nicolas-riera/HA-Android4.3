@@ -52,7 +52,7 @@ import io.homeassistant.legacy.util.J;
  * The main screen, like the frontend's shell: toolbar, view tabs, the current panel (the home overview,
  * a Lovelace dashboard or a summary panel) and the sidebar drawer.
  */
-public final class MainActivity extends Activity implements CardContext.Host, Hass.Listener,
+public final class MainActivity extends Activity implements Page.Host, Hass.Listener,
         HaClient.StateListener, EntityStore.SetListener {
     public static final String EXTRA_PATH = "path";
     private static final String TAG = "Main";
@@ -65,6 +65,14 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     private LinearLayout tabs;
     private TextView banner;
     private ScrollView scroll;
+    /** Holds the native page (history, logbook, settings) and its bottom tabs, in place of the scroll. */
+    private LinearLayout pageHolder;
+    private FrameLayout pageFrame;
+    private LinearLayout bottomTabs;
+    private LinearLayout toolbarActions;
+    private Page page;
+    /** Direction of the next content transition: 1 forward, -1 back, 0 fade. */
+    private int transition;
     private View scrim;
     private LinearLayout drawer;
     private LinearLayout drawerItems, drawerFixed;
@@ -105,6 +113,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
             if (last == null || "lovelace".equals(last) && hass.panels.has(HomeStrategy.HOME_PANEL)) {
                 last = defaultPanel();
             }
+            if (isNativePanel(last)) last = defaultPanel();
             openPanel(last, app.prefs.lastView());
             if (startPath != null) navigate(startPath);
         });
@@ -166,6 +175,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
             app.client.unsubscribe(lovelaceUpdates);
         }
         if (renderer != null) renderer.destroy();
+        if (page != null) page.destroy();
         super.onDestroy();
     }
 
@@ -208,13 +218,8 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         titleView = Ui.singleLine(Ui.text(this, getString(R.string.app_name), 19, Theme.headerText));
         titleView.setPadding(Theme.dp(6), 0, 0, 0);
         toolbar.addView(titleView, Ui.lp(0, Ui.WRAP, 1));
-        TextView search = Ui.iconButton(this, "mdi:magnify", Theme.headerText);
-        search.setOnClickListener(v -> EntityPicker.show(this, hass.localize.t("ui.panel.lovelace.menu.search_entities"),
-                null, this::openMoreInfo, null));
-        toolbar.addView(search, Ui.lp(Theme.dp(44), Theme.dp(48)));
-        TextView assist = Ui.iconButton(this, "mdi:comment-processing-outline", Theme.headerText);
-        assist.setOnClickListener(v -> openAssist());
-        toolbar.addView(assist, Ui.lp(Theme.dp(44), Theme.dp(48)));
+        toolbarActions = Ui.horizontal(this);
+        toolbar.addView(toolbarActions, Ui.lp(Ui.WRAP, Theme.dp(48)));
         main.addView(toolbar, Ui.lp(Ui.MATCH, Theme.dp(Theme.TOOLBAR_HEIGHT)));
 
         tabsScroll = new HorizontalScrollView(this);
@@ -234,10 +239,21 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         banner.setVisibility(View.GONE);
         main.addView(banner, Ui.lp(Ui.MATCH, Ui.WRAP));
 
+        FrameLayout contentFrame = new FrameLayout(this);
+        main.addView(contentFrame, Ui.lp(Ui.MATCH, 0, 1));
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        main.addView(scroll, Ui.lp(Ui.MATCH, 0, 1));
+        contentFrame.addView(scroll, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        pageHolder = Ui.vertical(this);
+        pageFrame = new FrameLayout(this);
+        pageHolder.addView(pageFrame, Ui.lp(Ui.MATCH, 0, 1));
+        bottomTabs = Ui.horizontal(this);
+        bottomTabs.setBackgroundColor(Theme.headerBg);
+        pageHolder.addView(bottomTabs, Ui.lp(Ui.MATCH, Theme.dp(56)));
+        pageHolder.setVisibility(View.GONE);
+        contentFrame.addView(pageHolder, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        updateActions();
 
         scrim = new View(this);
         scrim.setBackgroundColor(0x99000000);
@@ -349,6 +365,10 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
             String url = J.str(p, "url_path", "");
             if ("profile".equals(url) || "config".equals(url) || "notfound".equals(url)) continue;
             boolean isDefault = url.equals(def);
+            // Panels this app cannot show natively (map, energy, add-ons...) are left out.
+            if (!isDefault && !isLovelacePanel(url) && !"history".equals(url) && !"logbook".equals(url)) continue;
+            // The map dashboard is a single map card, which needs the web interface.
+            if ("map".equals(url)) continue;
             if (!isDefault && (J.str(p, "title") == null || !p.optBoolean("show_in_sidebar", true)
                     || hidden.contains(url) || (!p.optBoolean("default_visible", true) && !order.contains(url)))) {
                 continue;
@@ -402,9 +422,11 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
                     v -> closeDrawer(true)));
         }
         drawerFixed.addView(Ui.divider(this), Ui.lpMargins(Ui.MATCH, 1, 0, 0, 0, Theme.dp(4)));
-        drawerFixed.addView(drawerItem("mdi:cog", hass.localize.t("panel.config"), false, null, v -> {
-            closeDrawer(false);
-            startActivity(new Intent(this, SettingsActivity.class));
+        drawerFixed.addView(drawerItem("mdi:cog", hass.localize.t("panel.config"), "config".equals(current), null, v -> {
+            closeDrawer(true);
+            backStack.clear();
+            transition = 0;
+            go("/config");
         }));
         int n = hass.notifications.size();
         drawerFixed.addView(drawerItem("mdi:bell", hass.localize.t("ui.notification_drawer.title"), false,
@@ -416,15 +438,17 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         drawerFixed.addView(drawerItem(userBadge(user), user, false, null, v -> {
             closeDrawer(false);
             startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_PROFILE, true));
+            overridePendingTransition(R.anim.slide_in_right, R.anim.hold);
         }));
         notificationDot.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
     }
 
-    /** The user's initials in a colored circle (ha-user-badge). */
+    /** The user's picture, or initials in a colored circle (ha-user-badge). */
     private View userBadge(String name) {
         AvatarView a = new AvatarView(this, 12);
         FrameLayout f = new FrameLayout(this);
-        f.addView(t, new FrameLayout.LayoutParams(Theme.dp(28), Theme.dp(28), Gravity.CENTER));
+        f.addView(a, new FrameLayout.LayoutParams(Theme.dp(28), Theme.dp(28), Gravity.CENTER));
+        a.setCurrentUser();
         return f;
     }
 
@@ -470,9 +494,12 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     public void onBackPressed() {
         if (drawerOpen) {
             closeDrawer(true);
+        } else if (page != null && page.onBack()) {
+            return;
         } else if (!backStack.isEmpty()) {
             goBack();
         } else if (!TextUtils.equals(panel, defaultPanel())) {
+            transition = -1;
             openPanel(defaultPanel(), null);
         } else {
             // Keep the activity (and its state) like a home screen app.
@@ -531,6 +558,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     /** Shows a panel, then the given view of it (path or index, null for the first one). */
     private void openPanel(String p, String view) {
         if (p == null) p = defaultPanel();
+        closePage();
         if (p.equals(panel) && config != null) {
             int index = view == null ? 0 : findView(view);
             showView(index < 0 ? 0 : index, true);
@@ -653,6 +681,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         int scrollY = scroll.getScrollY();
         scroll.removeAllViews();
         scroll.addView(content, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        if (oldIndex != index || resetScroll) animateIn(content);
         if (resetScroll || oldIndex != index) scroll.scrollTo(0, 0);
         else scroll.post(() -> scroll.scrollTo(0, scrollY));
         android.util.Log.d(TAG, "view rendered in " + (System.nanoTime() - t0) / 1000000 + " ms");
@@ -665,6 +694,11 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     }
 
     private void updateTitle() {
+        if (page != null) {
+            titleView.setText(page.title());
+            menuButton.setText(Mdi.glyph(!backStack.isEmpty() ? "mdi:arrow-left" : "mdi:menu"));
+            return;
+        }
         JSONObject view = views().optJSONObject(Math.max(0, viewIndex));
         String title = null;
         boolean sub = view != null && view.optBoolean("subview", false);
@@ -746,13 +780,135 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
     }
 
     private String currentPath() {
+        if (page != null) return page.path;
         return "/" + panel + (viewIndex >= 0 ? "/" + viewPath(viewIndex) : "");
     }
 
     private void goBack() {
         if (backStack.isEmpty()) return;
         String path = backStack.remove(backStack.size() - 1);
+        transition = -1;
         go(path);
+    }
+
+    /** Slides (forward / back) or fades new content in. */
+    private void animateIn(View v) {
+        int dir = transition;
+        transition = 0;
+        v.setAlpha(0f);
+        v.setTranslationX(dir * Theme.dp(32));
+        v.animate().alpha(1f).translationX(0).setDuration(200)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).withLayer();
+    }
+
+    // ------------------------------------------------------------------ native pages
+
+    private static boolean isNativePanel(String p) {
+        return "config".equals(p) || "history".equals(p) || "logbook".equals(p);
+    }
+
+    /** The toolbar buttons: the page's own, or search and Assist on dashboards. */
+    private void updateActions() {
+        toolbarActions.removeAllViews();
+        if (page != null) {
+            page.addActions(toolbarActions);
+            return;
+        }
+        TextView search = Ui.iconButton(this, "mdi:magnify", Theme.headerText);
+        search.setOnClickListener(v -> EntityPicker.show(this, hass.localize.t("ui.panel.lovelace.menu.search_entities"),
+                null, this::openMoreInfo, null));
+        toolbarActions.addView(search, Ui.lp(Theme.dp(44), Theme.dp(48)));
+        TextView assist = Ui.iconButton(this, "mdi:comment-processing-outline", Theme.headerText);
+        assist.setOnClickListener(v -> openAssist());
+        toolbarActions.addView(assist, Ui.lp(Theme.dp(44), Theme.dp(48)));
+    }
+
+    private void showPage(String path) {
+        Page next = ConfigPages.create(this, this, path);
+        if (next == null) return;
+        if (page != null) page.destroy();
+        page = next;
+        String p = path.replaceFirst("^/", "").split("[/?]")[0];
+        boolean panelChanged = !p.equals(panel);
+        panel = p;
+        config = null;
+        viewIndex = -1;
+        if (renderer != null) {
+            renderer.destroy();
+            renderer = null;
+        }
+        scroll.removeAllViews();
+        scroll.setVisibility(View.GONE);
+        tabsScroll.setVisibility(View.GONE);
+        pageFrame.removeAllViews();
+        View v = page.view();
+        if (page.scrolls()) {
+            ScrollView sv = new ScrollView(this);
+            sv.setFillViewport(true);
+            sv.setVerticalScrollBarEnabled(false);
+            sv.addView(v, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+            v = sv;
+        }
+        pageFrame.addView(v, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        pageHolder.setVisibility(View.VISIBLE);
+        animateIn(v);
+        updateBottomTabs();
+        updateActions();
+        updateTitle();
+        if (panelChanged) rebuildDrawer();
+    }
+
+    private void closePage() {
+        if (page == null) return;
+        page.destroy();
+        page = null;
+        pageFrame.removeAllViews();
+        pageHolder.setVisibility(View.GONE);
+        scroll.setVisibility(View.VISIBLE);
+        updateActions();
+    }
+
+    /** The page's tabs at the bottom, like hass-tabs-subpage on narrow screens. */
+    private void updateBottomTabs() {
+        bottomTabs.removeAllViews();
+        Page.Tab[] tabs = page == null ? null : page.tabs();
+        if (tabs == null || tabs.length < 2) {
+            bottomTabs.setVisibility(View.GONE);
+            return;
+        }
+        bottomTabs.setVisibility(View.VISIBLE);
+        String selected = page.tabPath();
+        for (final Page.Tab t : tabs) {
+            boolean sel = t.path.equals(selected);
+            int color = sel ? Theme.primary : Theme.alpha(Theme.headerText, 0.7f);
+            LinearLayout item = Ui.vertical(this);
+            item.setGravity(Gravity.CENTER);
+            item.setBackgroundDrawable(Ui.pressableRect());
+            item.setClickable(true);
+            item.addView(Ui.icon(this, t.icon, 22, color));
+            TextView label = Ui.singleLine(Ui.text(this, t.label, 12, color));
+            label.setGravity(Gravity.CENTER);
+            if (sel) label.setTypeface(Ui.MEDIUM);
+            item.addView(label, Ui.lp(Ui.MATCH, Ui.WRAP));
+            item.setOnClickListener(v -> {
+                if (!t.path.equals(page.tabPath())) replace(t.path);
+            });
+            bottomTabs.addView(item, Ui.lp(0, Ui.MATCH, 1));
+        }
+    }
+
+    @Override
+    public void replace(String path) {
+        transition = 0;
+        showPage(path);
+    }
+
+    @Override
+    public void pageChanged(Page p) {
+        if (p != page) return;
+        updateTitle();
+        updateActions();
+        updateBottomTabs();
     }
 
     // ------------------------------------------------------------------ CardContext.Host
@@ -777,12 +933,21 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         }
         boolean historyBack = path.contains("historyBack=1");
         int q = path.indexOf('?');
+        String query = q >= 0 ? path.substring(q) : "";
         if (q >= 0) path = path.substring(0, q);
         int h = path.indexOf('#');
         if (h >= 0) path = path.substring(0, h);
         if (path.isEmpty()) return;
         String target = path.startsWith("/") ? path : "/" + panel + "/" + path;
         String targetPanel = target.substring(1).split("/")[0];
+        if (isNativePanel(targetPanel)) {
+            // Deeper settings pages come back to the page they were opened from.
+            if (historyBack || page != null && targetPanel.equals(panel)) backStack.add(currentPath());
+            else backStack.clear();
+            transition = 1;
+            go(target + query.replace("&historyBack=1", "").replace("?historyBack=1", ""));
+            return;
+        }
         boolean intoSubview = false;
         if (targetPanel.equals(panel) && config != null) {
             String[] parts = target.substring(1).split("/");
@@ -792,19 +957,32 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
         }
         if (historyBack || intoSubview) backStack.add(currentPath());
         else backStack.clear();
+        transition = historyBack || intoSubview ? 1 : 0;
         go(target);
     }
 
     /** Opens an absolute path without touching the back stack. */
     private void go(String path) {
-        String[] parts = path.replaceFirst("^/", "").split("/");
+        String[] parts = path.replaceFirst("^/", "").split("[/?]");
         if (parts.length == 0 || parts[0].isEmpty()) return;
         String p = parts[0];
         String view = parts.length > 1 ? parts[1] : null;
-        if ("config".equals(p) || "profile".equals(p)) {
+        if ("profile".equals(p) || path.startsWith("/config/companion")) {
+            // The profile and this app's settings are their own screens.
             if (!backStack.isEmpty()) backStack.remove(backStack.size() - 1);
+            transition = 0;
             startActivity(new Intent(this, SettingsActivity.class).putExtra(SettingsActivity.EXTRA_PROFILE,
                     "profile".equals(p)));
+            overridePendingTransition(R.anim.slide_in_right, R.anim.hold);
+            return;
+        }
+        if (isNativePanel(p)) {
+            if (ConfigPages.create(this, this, path) == null) {
+                app.toast(getString(R.string.unsupported_card, path));
+                if (!backStack.isEmpty()) backStack.remove(backStack.size() - 1);
+                return;
+            }
+            showPage(path);
             return;
         }
         if (!hass.panels.has(p) && !isLovelacePanel(p) && !isGeneratedPanel(p) && hass.panels.length() > 0) {
@@ -825,12 +1003,17 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
 
     @Override
     public void onHassChanged(int what) {
+        if (page != null) {
+            page.onHassChanged(what);
+            if ((what & (Hass.CHANGED_TRANSLATIONS | Hass.CHANGED_PANELS)) != 0) updateTitle();
+        }
         if ((what & (Hass.CHANGED_DASHBOARDS | Hass.CHANGED_NOTIFICATIONS | Hass.CHANGED_USER
                 | Hass.CHANGED_PANELS)) != 0) {
             rebuildDrawer();
             updateTitle();
         }
-        if ((what & (Hass.CHANGED_TRANSLATIONS | Hass.CHANGED_ICONS | Hass.CHANGED_USER)) != 0 && config != null) {
+        if ((what & (Hass.CHANGED_TRANSLATIONS | Hass.CHANGED_ICONS | Hass.CHANGED_USER)) != 0 && config != null
+                && page == null) {
             // Texts and icons come from these: redraw the current view.
             showView(viewIndex, false);
         }

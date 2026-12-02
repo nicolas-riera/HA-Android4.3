@@ -368,7 +368,11 @@ public final class Hass {
                     if (d == null) continue;
                     slim.put(J.obj("id", d.opt("id"), "name", d.opt("name"), "name_by_user", d.opt("name_by_user"),
                             "area_id", d.opt("area_id"), "manufacturer", d.opt("manufacturer"),
-                            "model", d.opt("model"), "entry_type", d.opt("entry_type")));
+                            "model", d.opt("model"), "entry_type", d.opt("entry_type"),
+                            "sw_version", d.opt("sw_version"), "hw_version", d.opt("hw_version"),
+                            "via_device_id", d.opt("via_device_id"), "disabled_by", d.opt("disabled_by"),
+                            "primary_config_entry", d.opt("primary_config_entry"),
+                            "config_entries", d.opt("config_entries")));
                 }
                 registry.setDevices(slim);
                 writeCache("devices", slim.toString());

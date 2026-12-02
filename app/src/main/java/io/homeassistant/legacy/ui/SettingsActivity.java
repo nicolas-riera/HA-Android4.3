@@ -58,7 +58,8 @@ public final class SettingsActivity extends Activity {
         TextView back = Ui.iconButton(this, "mdi:arrow-left", Theme.headerText);
         back.setOnClickListener(v -> finish());
         bar.addView(back, Ui.lp(Theme.dp(48), Theme.dp(48)));
-        TextView title = Ui.singleLine(Ui.text(this, profile ? l.t("panel.profile") : l.t("panel.config"), 19,
+        TextView title = Ui.singleLine(Ui.text(this, profile ? l.t("panel.profile")
+                : l.t("ui.panel.config.dashboard.companion.main"), 19,
                 Theme.headerText));
         title.setPadding(Theme.dp(6), 0, 0, 0);
         bar.addView(title, Ui.lp(0, Ui.WRAP, 1));
@@ -71,6 +72,12 @@ public final class SettingsActivity extends Activity {
         sv.addView(list);
         root.addView(sv, Ui.lp(Ui.MATCH, 0, 1));
         setContentView(root);
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        overridePendingTransition(R.anim.hold, R.anim.slide_out_right);
     }
 
     @Override
@@ -95,6 +102,7 @@ public final class SettingsActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         AvatarView badge = new AvatarView(this, 16);
         head.addView(badge, Ui.lp(Theme.dp(40), Theme.dp(40)));
+        badge.setCurrentUser();
         LinearLayout texts = Ui.vertical(this);
         texts.setPadding(Theme.dp(14), 0, 0, 0);
         texts.addView(Ui.title(this, user, 18));

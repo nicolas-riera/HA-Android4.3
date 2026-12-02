@@ -26,6 +26,8 @@ public final class Registry {
 
     public static final class Device {
         public String id, name, nameByUser, areaId, manufacturer, model, entryType;
+        public String swVersion, hwVersion, viaDeviceId, disabledBy, primaryConfigEntry;
+        public List<String> configEntries = Collections.emptyList();
 
         public String displayName() {
             return nameByUser != null ? nameByUser : name;
@@ -100,6 +102,12 @@ public final class Registry {
             d.manufacturer = J.str(o, "manufacturer");
             d.model = J.str(o, "model");
             d.entryType = J.str(o, "entry_type");
+            d.swVersion = J.str(o, "sw_version");
+            d.hwVersion = J.str(o, "hw_version");
+            d.viaDeviceId = J.str(o, "via_device_id");
+            d.disabledBy = J.str(o, "disabled_by");
+            d.primaryConfigEntry = J.str(o, "primary_config_entry");
+            d.configEntries = J.strings(o.opt("config_entries"));
             devices.put(d.id, d);
         }
     }
