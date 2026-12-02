@@ -40,6 +40,11 @@ public final class ControlSlider extends View {
     private ValueAnimator anim;
     private float downX;
     private boolean moved;
+    /** After a release, the value is kept until the server reports a close one (or a few seconds pass). */
+    private float held;
+    private long holdUntil;
+    private static final long HOLD = 4000;
+    private static final float TOLERANCE = 0.04f;
 
     public ControlSlider(Context c) {
         super(c);
@@ -71,13 +76,19 @@ public final class ControlSlider extends View {
         invalidate();
     }
 
+    /** Dragging, or holding a released value that the server has not confirmed yet. */
     public boolean isDragging() {
-        return dragging;
+        return dragging || android.os.SystemClock.uptimeMillis() < holdUntil;
     }
 
     public void setValue(float v, boolean animate) {
         v = Math.max(0, Math.min(1, v));
         if (dragging) return;
+        if (android.os.SystemClock.uptimeMillis() < holdUntil) {
+            // Intermediate states (transitions, the previous value) do not move the handle back.
+            if (Math.abs(v - held) > TOLERANCE) return;
+            holdUntil = 0;
+        }
         if (anim != null) anim.cancel();
         if (!animate || getWindowToken() == null || Math.abs(v - value) < 0.002f) {
             value = v;
@@ -163,6 +174,8 @@ public final class ControlSlider extends View {
             case MotionEvent.ACTION_UP:
                 dragging = false;
                 value = clamp(ev.getX());
+                held = value;
+                holdUntil = android.os.SystemClock.uptimeMillis() + HOLD;
                 invalidate();
                 if (listener != null) {
                     listener.onPreview(value);

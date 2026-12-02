@@ -241,7 +241,15 @@ public final class TileCard extends Card {
         private android.animation.ValueAnimator anim;
         private int target = -1;
 
+        /** After a release, the value is kept until the server reports a close one (or 4 s pass). */
+        private int held;
+        private long holdUntil;
+
         void setValue(int v) {
+            if (android.os.SystemClock.uptimeMillis() < holdUntil) {
+                if (Math.abs(v - held) > 4) return;
+                holdUntil = 0;
+            }
             if (dragging || (anim != null ? v == target : v == value)) return;
             target = v;
             if (anim != null) anim.cancel();
@@ -294,6 +302,8 @@ public final class TileCard extends Card {
                     return true;
                 case MotionEvent.ACTION_UP:
                     dragging = false;
+                    held = value;
+                    holdUntil = android.os.SystemClock.uptimeMillis() + 4000;
                     invalidate();
                     if (value <= 0) service("light", "turn_off", null);
                     else service("light", "turn_on", J.obj("brightness_pct", value));
