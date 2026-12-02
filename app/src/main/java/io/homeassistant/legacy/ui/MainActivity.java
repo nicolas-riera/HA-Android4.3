@@ -43,6 +43,9 @@ import io.homeassistant.legacy.lovelace.Generator;
 import io.homeassistant.legacy.lovelace.HomeStrategy;
 import io.homeassistant.legacy.lovelace.Ticker;
 import io.homeassistant.legacy.lovelace.ViewRenderer;
+import io.homeassistant.legacy.ui.page.ConfigPages;
+import io.homeassistant.legacy.ui.page.Page;
+import io.homeassistant.legacy.ui.widget.AvatarView;
 import io.homeassistant.legacy.util.J;
 
 /**
@@ -419,14 +422,7 @@ public final class MainActivity extends Activity implements CardContext.Host, Ha
 
     /** The user's initials in a colored circle (ha-user-badge). */
     private View userBadge(String name) {
-        StringBuilder initials = new StringBuilder();
-        for (String part : name.trim().split("\\s+")) {
-            if (!part.isEmpty() && initials.length() < 2) initials.append(Character.toUpperCase(part.charAt(0)));
-        }
-        TextView t = Ui.text(this, initials.toString(), 12, 0xFFFFFFFF);
-        t.setTypeface(Ui.MEDIUM);
-        t.setGravity(Gravity.CENTER);
-        t.setBackgroundDrawable(Ui.round(Theme.primary, 14));
+        AvatarView a = new AvatarView(this, 12);
         FrameLayout f = new FrameLayout(this);
         f.addView(t, new FrameLayout.LayoutParams(Theme.dp(28), Theme.dp(28), Gravity.CENTER));
         return f;

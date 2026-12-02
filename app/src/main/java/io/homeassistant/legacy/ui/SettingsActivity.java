@@ -22,6 +22,7 @@ import io.homeassistant.legacy.companion.BackgroundUpdate;
 import io.homeassistant.legacy.companion.HaService;
 import io.homeassistant.legacy.companion.Registration;
 import io.homeassistant.legacy.companion.Sensors;
+import io.homeassistant.legacy.ui.widget.AvatarView;
 import io.homeassistant.legacy.core.Auth;
 import io.homeassistant.legacy.core.Entity;
 import io.homeassistant.legacy.core.Localize;
@@ -92,10 +93,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout head = Ui.horizontal(this);
         head.setPadding(Theme.dp(16), Theme.dp(14), Theme.dp(16), Theme.dp(14));
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView badge = Ui.text(this, initials(user), 16, 0xFFFFFFFF);
-        badge.setTypeface(Ui.MEDIUM);
-        badge.setGravity(Gravity.CENTER);
-        badge.setBackgroundDrawable(Ui.round(Theme.primary, 20));
+        AvatarView badge = new AvatarView(this, 16);
         head.addView(badge, Ui.lp(Theme.dp(40), Theme.dp(40)));
         LinearLayout texts = Ui.vertical(this);
         texts.setPadding(Theme.dp(14), 0, 0, 0);
@@ -135,14 +133,6 @@ public final class SettingsActivity extends Activity {
         logout.setBackgroundDrawable(Ui.pressableRect());
         logout.setOnClickListener(v -> Dialogs.confirm(this, l.t("ui.panel.profile.logout_text"), this::logout));
         card.addView(logout, Ui.lp(Ui.MATCH, Ui.WRAP));
-    }
-
-    private static String initials(String name) {
-        StringBuilder sb = new StringBuilder();
-        for (String part : name.trim().split("\\s+")) {
-            if (!part.isEmpty() && sb.length() < 2) sb.append(Character.toUpperCase(part.charAt(0)));
-        }
-        return sb.toString();
     }
 
     // ------------------------------------------------------------------ companion settings
