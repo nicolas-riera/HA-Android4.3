@@ -234,10 +234,27 @@ public final class TileCard extends Card {
             super(c);
         }
 
+        private android.animation.ValueAnimator anim;
+        private int target = -1;
+
         void setValue(int v) {
-            if (dragging) return;
-            value = v;
-            invalidate();
+            if (dragging || (anim != null ? v == target : v == value)) return;
+            target = v;
+            if (anim != null) anim.cancel();
+            anim = null;
+            if (getWindowToken() == null) {
+                value = v;
+                invalidate();
+                return;
+            }
+            anim = android.animation.ValueAnimator.ofInt(value, v);
+            anim.setDuration(250);
+            anim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            anim.addUpdateListener(a -> {
+                value = (Integer) a.getAnimatedValue();
+                invalidate();
+            });
+            anim.start();
         }
 
         @Override

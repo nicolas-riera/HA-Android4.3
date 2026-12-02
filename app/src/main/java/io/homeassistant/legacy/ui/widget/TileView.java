@@ -46,6 +46,8 @@ public final class TileView extends View {
     private String icon = "mdi:help-circle-outline";
     private String primary = "", secondary;
     private int color = Theme.stateIcon;
+    private android.animation.ValueAnimator colorAnim;
+    private int animTarget;
     private boolean iconInteractive;
     private boolean vertical;
     private boolean warningBadge;
@@ -96,7 +98,7 @@ public final class TileView extends View {
         boolean relayout = !TextUtils.equals(this.primary, primary)
                 || (this.secondary == null) != (secondary == null);
         this.icon = icon;
-        this.color = color;
+        setColorAnimated(color);
         this.primary = primary == null ? "" : primary;
         this.secondary = secondary;
         this.iconInteractive = iconInteractive;
@@ -106,6 +108,36 @@ public final class TileView extends View {
             requestLayout();
         }
         invalidate();
+    }
+
+    /** State changes fade the icon color, like the frontend's tile transitions. */
+    private void setColorAnimated(final int target) {
+        if (colorAnim != null ? target == animTarget : target == color) return;
+        android.animation.ValueAnimator running = colorAnim;
+        colorAnim = null;
+        // Cancelling calls onAnimationEnd, which ignores animators that are no longer current.
+        if (running != null) running.cancel();
+        if (getWindowToken() == null || getVisibility() != VISIBLE) {
+            color = target;
+            return;
+        }
+        final int from = color;
+        animTarget = target;
+        colorAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        colorAnim.setDuration(250);
+        colorAnim.addUpdateListener(a -> {
+            color = Draw.blendColor(from, target, (Float) a.getAnimatedValue());
+            invalidate();
+        });
+        colorAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator a) {
+                if (colorAnim != a) return;
+                color = target;
+                colorAnim = null;
+            }
+        });
+        colorAnim.start();
     }
 
     /** A round picture shown instead of the icon (entity_picture), or null. */
