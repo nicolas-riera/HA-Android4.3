@@ -414,7 +414,9 @@ public final class MainActivity extends Activity implements Page.Host, Hass.List
             drawerItems.addView(drawerItem(panelIcon(p), title, url.equals(current), null, v -> {
                 closeDrawer(true);
                 backStack.clear();
-                openPanel(url, null);
+                transition = 0;
+                if (isNativePanel(url)) go("/" + url);
+                else openPanel(url, null);
             }));
         }
         if (hass.panels.length() == 0) {
