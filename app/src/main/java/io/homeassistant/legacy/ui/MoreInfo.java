@@ -27,6 +27,7 @@ import io.homeassistant.legacy.core.Registry;
 import io.homeassistant.legacy.lovelace.CardContext;
 import io.homeassistant.legacy.lovelace.EntityRowBinder;
 import io.homeassistant.legacy.lovelace.Ticker;
+import io.homeassistant.legacy.ui.widget.ControlSlider;
 import io.homeassistant.legacy.ui.widget.EntityRowView;
 import io.homeassistant.legacy.util.J;
 
@@ -392,17 +393,7 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
         Entity e = entity;
         switch (e.domain) {
             case "light":
-                slider(content, "mdi:brightness-6", R.string.brightness, 1, 100, 1,
-                        x -> Math.max(1, Math.round(x.num("brightness", 0) * 100 / 255.0)),
-                        v -> Math.round(v) + " %", v -> call("turn_on", "brightness_pct", Math.round(v)),
-                        x -> !lightOnOffOnly(x));
-                slider(content, "mdi:thermometer", R.string.color_temperature,
-                        e.num("min_color_temp_kelvin", 2000), e.num("max_color_temp_kelvin", 6500), 50,
-                        x -> x.num("color_temp_kelvin", x.num("min_color_temp_kelvin", 2000)),
-                        v -> Math.round(v) + " K", v -> call("turn_on", "color_temp_kelvin", Math.round(v)),
-                        x -> supportsColorMode(x, "color_temp") && "on".equals(x.state));
-                select(content, "mdi:creation", R.string.effect, x -> x.list("effect_list"), x -> x.attr("effect"),
-                        o -> call("turn_on", "effect", o), (x, o) -> o);
+                lightControls(content);
                 break;
             case "fan":
                 slider(content, "mdi:fan", R.string.speed, 0, 100, Math.max(1, e.num("percentage_step", 1)),
@@ -514,3 +505,138 @@ public final class MoreInfo implements EntityStore.Listener, Ticker.Listener {
                 x -> x.attr("sound_mode"), o -> call("select_sound_mode", "sound_mode", o), (x, o) -> o);
     }
 }
+    private static boolean supportsAnyColorMode(Entity e, String... modes) {
+        for (String m : modes) if (supportsColorMode(e, m)) return true;
+        return false;
+    }
+
+    private static final String[] COLOR_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"};
+
+    /** A titled slider: title and value on one line, the slider below. */
+    private ControlSlider titledSlider(LinearLayout parent, String title, TextView[] valueOut) {
+        LinearLayout head = Ui.horizontal(context);
+        head.setPadding(Theme.dp(4), Theme.dp(10), Theme.dp(4), Theme.dp(6));
+        TextView t = Ui.title(context, title, 14);
+        head.addView(t, Ui.lp(0, Ui.WRAP, 1));
+        TextView v = Ui.text(context, "", 14, Theme.textSecondary);
+        v.setGravity(Gravity.CENTER);
+        head.addView(v, Ui.lp(Ui.WRAP, Ui.WRAP));
+        valueOut[0] = v;
+        parent.addView(head, Ui.lp(Ui.MATCH, Ui.WRAP));
+        ControlSlider s = new ControlSlider(context);
+        parent.addView(s, Ui.lp(Ui.MATCH, Theme.dp(44)));
+        return s;
+    }
+
+    /**
+     * Light controls. The frontend switches one big slider between brightness, color and color temperature;
+     * on this small screen the three are shown together, each one only when the light supports it.
+     */
+    private void lightControls(LinearLayout content) {
+        final Entity e = entity;
+        final io.homeassistant.legacy.core.Localize l = app.hass.localize;
+        if (!lightOnOffOnly(e)) {
+            final TextView[] value = new TextView[1];
+            final ControlSlider s = titledSlider(content, context.getString(R.string.brightness), value);
+            s.setListener(new ControlSlider.Listener() {
+                @Override
+                public void onPreview(float v) {
+                    value[0].setText(Math.round(v * 100) + " %");
+                }
+
+                @Override
+                public void onChange(float v) {
+                    int pct = Math.round(v * 100);
+                    if (pct <= 0) call("turn_off");
+                    else call("turn_on", "brightness_pct", pct);
+                }
+            });
+            updaters.add(x -> {
+                boolean on = "on".equals(x.state);
+                int pct = on ? (int) Math.max(1, Math.round(x.num("brightness", 0) * 100 / 255.0)) : 0;
+                if (!s.isDragging()) value[0].setText(on ? pct + " %" : format.state(x));
+                s.setColor(on ? Theme.stateColor(x) : Theme.stateInactive);
+                s.setValue(pct / 100f, true);
+                s.setSliderEnabled(!x.isUnavailable());
+            });
+        }
+        if (supportsAnyColorMode(e, COLOR_MODES)) {
+            final TextView[] value = new TextView[1];
+            final ControlSlider s = titledSlider(content, l.t("ui.dialogs.more_info_control.light.color"), value);
+            int[] hues = new int[13];
+            for (int i = 0; i < hues.length; i++) {
+                hues[i] = android.graphics.Color.HSVToColor(new float[]{i * 30f, 1f, 1f});
+            }
+            s.setGradient(hues);
+            final float[] saturation = {100};
+            s.setListener(new ControlSlider.Listener() {
+                @Override
+                public void onPreview(float v) {
+                    swatch(value[0], android.graphics.Color.HSVToColor(new float[]{v * 360f, saturation[0] / 100f, 1f}));
+                }
+
+                @Override
+                public void onChange(float v) {
+                    call("turn_on", "hs_color", J.arr(Math.round(v * 360) % 360, saturation[0]));
+                }
+            });
+            updaters.add(x -> {
+                JSONArray hs = x.list("hs_color");
+                String mode = x.attr("color_mode");
+                boolean colored = hs != null && hs.length() == 2 && mode != null
+                        && java.util.Arrays.asList(COLOR_MODES).contains(mode);
+                if (colored) {
+                    // Keep the light's saturation when only the hue changes (pale colors stay pale).
+                    saturation[0] = (float) Math.max(30, hs.optDouble(1, 100));
+                    s.setValue((float) (hs.optDouble(0, 0) / 360.0), true);
+                    if (!s.isDragging()) swatch(value[0], Theme.stateColor(x));
+                } else if (!s.isDragging()) {
+                    saturation[0] = 100;
+                    value[0].setBackgroundDrawable(null);
+                    value[0].setText("");
+                }
+                s.setSliderEnabled(!x.isUnavailable());
+            });
+        }
+        if (supportsColorMode(e, "color_temp")) {
+            final TextView[] value = new TextView[1];
+            final ControlSlider s = titledSlider(content, l.t("ui.dialogs.more_info_control.light.color_temp"), value);
+            final double min = e.num("min_color_temp_kelvin", 2000), max = e.num("max_color_temp_kelvin", 6500);
+            int[] stops = new int[6];
+            for (int i = 0; i < stops.length; i++) stops[i] = Theme.kelvinColor(min + (max - min) * i / 5.0);
+            s.setGradient(stops);
+            s.setListener(new ControlSlider.Listener() {
+                @Override
+                public void onPreview(float v) {
+                    value[0].setBackgroundDrawable(null);
+                    value[0].setText(Math.round((min + (max - min) * v) / 10) * 10 + " K");
+                }
+
+                @Override
+                public void onChange(float v) {
+                    call("turn_on", "color_temp_kelvin", Math.round(min + (max - min) * v));
+                }
+            });
+            updaters.add(x -> {
+                double k = x.num("color_temp_kelvin", Double.NaN);
+                boolean active = "color_temp".equals(x.attr("color_mode")) && !Double.isNaN(k);
+                if (active) {
+                    s.setValue((float) ((k - min) / Math.max(1, max - min)), true);
+                    if (!s.isDragging()) value[0].setText(Math.round(k) + " K");
+                } else if (!s.isDragging()) {
+                    value[0].setText("");
+                }
+                s.setSliderEnabled(!x.isUnavailable());
+            });
+        }
+        select(content, "mdi:creation", R.string.effect, x -> x.list("effect_list"), x -> x.attr("effect"),
+                o -> call("turn_on", "effect", o), (x, o) -> o);
+    }
+
+    private static void swatch(TextView v, int color) {
+        v.setText("");
+        v.setMinWidth(Theme.dp(18));
+        v.setMinHeight(Theme.dp(18));
+        v.setBackgroundDrawable(Ui.round(color, 9, 0x66FFFFFF, 1));
+    }
+
